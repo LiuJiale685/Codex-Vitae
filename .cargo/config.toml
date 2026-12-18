@@ -1,0 +1,5 @@
+[build]
+# 编译产物放到 D 盘，避免占用 C 盘空间（C 盘可用空间紧张）
+target-dir = "D:/cargo-target/CodexVitae"
+# 本机 4 核 8 线程且内存偏紧，控制并行编译任务数
+jobs = 4

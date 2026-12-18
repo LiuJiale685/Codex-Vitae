@@ -1,0 +1,36 @@
+{
+  "sim_version": "0.1.0-stage0",
+  "schema_version": 1,
+  "generation_version": 1,
+  "world": {
+    "seed": 12345,
+    "map_width": 128,
+    "map_height": 128,
+    "sbl_per_cell": 10.0,
+    "minutes_per_tick": 1,
+    "ticks_per_sim_day": 1440
+  },
+  "generation": {
+    "land_ratio": 0.45,
+    "relief_scale": 1.0,
+    "landmass_style": "continental",
+    "river_accumulation_threshold": 24.0,
+    "lake_min_area_cells": 6,
+    "noise_octaves": 6
+  },
+  "run_control": {
+    "speed_multiplier": 1.0,
+    "paused": false
+  },
+  "geo_checks": {
+    "land_ratio_tolerance": 0.06,
+    "min_largest_landmass_ratio": 0.55,
+    "min_coastline_roughness": 0.35,
+    "min_river_downhill_ratio": 0.999,
+    "required_lake_depression_fit": 1.0,
+    "min_land_relief_terrain_ratio": 0.5,
+    "min_river_max_drop": 0.05,
+    "min_elevation_stddev": 0.05,
+    "min_watershed_outlet_resolved_ratio": 0.6
+  }
+}

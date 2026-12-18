@@ -1,0 +1,19 @@
+# Rust 构建产物（target-dir 已通过 .cargo/config.toml 指向 D:/cargo-target/CodexVitae）
+/target/
+**/*.rs.bk
+
+# 本地临时输出（报告与验收证据在 reports/ 下，需要入库）
+/tmp/
+*.tmp
+*.log
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+
+# Tauri（Stage 2 会启用）
+node_modules/
+dist/

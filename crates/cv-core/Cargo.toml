@@ -1,0 +1,11 @@
+[package]
+name = "cv-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Codex Vitae 内核基础层：单位、WorldConfig、RNG 子流、ID 分配器、稳定哈希、二进制编解码、Genome v0 schema"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
