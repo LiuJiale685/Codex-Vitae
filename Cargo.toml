@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/cv-core",
     "crates/cv-world",
+    "crates/cv-headless",
 ]
 
 [workspace.package]
