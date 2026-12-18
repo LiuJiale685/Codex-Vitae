@@ -1,0 +1,12 @@
+[package]
+name = "cv-world"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Codex Vitae 世界层：程序化地理生成、静态地理数据、SpatialHash、Tick 调度、世界状态、快照与恢复"
+
+[dependencies]
+cv-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

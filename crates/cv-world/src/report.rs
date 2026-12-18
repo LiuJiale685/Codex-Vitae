@@ -1,0 +1,498 @@
+//! 世界报告与导出（PRD §9.1、参数手册 §8、评审闭环清单）。
+//!
+//! 报告原则：
+//! - 每个结论都带实际值与判据，禁止“只写通过”。
+//! - 未实现的能力显式标注 `not_implemented`，不得省略。
+//! - 待校准参数显式标注 `pending_calibration`。
+//! - 报告内容完全由世界状态派生，不含随机占位或硬编码数字。
+
+use serde::{Deserialize, Serialize};
+
+use cv_core::version::{GENOME_VERSION, GENERATION_VERSION, SCHEMA_VERSION, SIM_VERSION};
+use cv_core::{CalendarProfile, WorldConfig};
+
+use crate::geo::metrics::{GeoCheck, TerrainMetrics};
+use crate::geo::Geography;
+use crate::scheduler::RunControl;
+use crate::world::World;
+
+/// 运行耗时统计。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TimingReport {
+    /// 生成耗时（毫秒）。
+    pub generation_ms: f64,
+    /// 推进耗时（毫秒）。
+    pub simulation_ms: f64,
+    /// 实际推进的 Tick 数。
+    pub ticks_advanced: u64,
+    /// 实测 Tick/s（按仿真耗时计算，不含世界生成）。
+    pub ticks_per_second: f64,
+    /// 单 Tick 平均耗时（微秒）。
+    pub microseconds_per_tick: f64,
+    /// 测量所用的墙钟来源说明。
+    pub timing_source: String,
+}
+
+impl TimingReport {
+    pub fn from_measurement(
+        generation_ms: f64,
+        simulation_ms: f64,
+        ticks_advanced: u64,
+    ) -> Self {
+        let tps = if simulation_ms > 0.0 {
+            ticks_advanced as f64 / (simulation_ms / 1000.0)
+        } else {
+            0.0
+        };
+        let us_per_tick = if ticks_advanced > 0 {
+            simulation_ms * 1000.0 / ticks_advanced as f64
+        } else {
+            0.0
+        };
+        Self {
+            generation_ms,
+            simulation_ms,
+            ticks_advanced,
+            ticks_per_second: tps,
+            microseconds_per_tick: us_per_tick,
+            timing_source: "std::time::Instant（墙钟，含调度开销）".to_string(),
+        }
+    }
+}
+
+/// 确定性校验结果。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeterminismReport {
+    /// 初始状态完整哈希。
+    pub initial_state_hash: u64,
+    /// 最终状态完整哈希。
+    pub final_state_hash: u64,
+    /// 滚动指纹链。
+    pub rollup_chain: u64,
+    /// 地理生成指纹。
+    pub geography_hash: u64,
+    /// 与对照运行的比较结论。`None` 表示本次未做对照。
+    pub comparison: Option<DeterminismComparison>,
+}
+
+/// 两次运行对比。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeterminismComparison {
+    pub baseline_final_hash: u64,
+    pub candidate_final_hash: u64,
+    pub identical: bool,
+    pub baseline_ticks: u64,
+    pub candidate_ticks: u64,
+    /// 说明本次比较的具体场景（如“中断恢复 vs 连续运行”）。
+    pub scenario: String,
+}
+
+/// 能力实现状态。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityStatus {
+    pub name: String,
+    /// `implemented` / `interface_only` / `not_implemented` / `pending_calibration`。
+    pub status: String,
+    pub note: String,
+}
+
+/// 世界报告。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldReport {
+    pub report_version: u32,
+    pub generated_by: String,
+    pub sim_version: String,
+    pub schema_version: u32,
+    pub generation_version: u32,
+    pub genome_version: u16,
+
+    pub world_id: String,
+    pub seed: u64,
+    pub tick: u64,
+    pub calendar: CalendarProfile,
+
+    pub grid: GridReport,
+    pub units: UnitsReport,
+    pub biography_clock: ClockReport,
+
+    pub generation: GenerationReport,
+    pub geography: TerrainMetrics,
+    pub geography_checks: Vec<GeoCheck>,
+
+    pub spatial_index: SpatialIndexReport,
+    pub rng: RngReport,
+    pub id_allocator: IdAllocatorReport,
+    pub snapshot: Option<SnapshotReport>,
+
+    pub timing: Option<TimingReport>,
+    pub determinism: Option<DeterminismReport>,
+
+    /// 本阶段能力的真实状态。
+    pub capabilities: Vec<CapabilityStatus>,
+    /// 已知问题与待决策项。
+    pub open_issues: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GridReport {
+    pub width: u32,
+    pub height: u32,
+    pub cells: u32,
+    pub bounds_sbl: [f64; 4],
+    pub sbl_per_cell: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnitsReport {
+    pub length_unit: String,
+    pub time_unit: String,
+    pub ticks_per_sim_day: u64,
+    pub minutes_per_tick: u64,
+}
+
+/// 模拟年龄（游戏内时间），不映射地球年代。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClockReport {
+    pub elapsed_sim_days: f64,
+    pub elapsed_sim_years: Option<f64>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GenerationReport {
+    pub style: String,
+    pub seed: u64,
+    pub land_ratio_target: f64,
+    pub land_ratio_actual: f64,
+    pub sea_level: f64,
+    pub noise_octaves: u32,
+    pub river_threshold: f64,
+    pub lake_min_area_cells: u32,
+    pub generation_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpatialIndexReport {
+    pub bucket_size_sbl: f64,
+    pub entries: usize,
+    pub buckets: usize,
+    pub max_bucket_occupancy: usize,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RngReport {
+    pub streams: Vec<RngStreamReport>,
+    pub total_draws: u64,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RngStreamReport {
+    pub id: String,
+    pub draws: u64,
+    pub enabled_in_stage0: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IdAllocatorReport {
+    pub world_namespace: u16,
+    pub branch_namespace: u16,
+    pub next_sequence: u32,
+    pub allocated_in_branch: u64,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotReport {
+    pub format_version: u32,
+    pub schema_version: u32,
+    pub payload_bytes: usize,
+    pub checksum: String,
+    pub path: String,
+}
+
+impl WorldReport {
+    /// 由世界状态构造报告。
+    pub fn from_world(world: &World) -> Self {
+        let cfg = world.config();
+        let geo = world.geography();
+        let metrics = TerrainMetrics::evaluate(geo, &cfg.generation);
+        Self::assemble(world, cfg, geo, metrics, None, None, None)
+    }
+
+    /// 由世界状态构造报告，并附加耗时/确定性/快照信息。
+    pub fn from_world_with(
+        world: &World,
+        timing: Option<TimingReport>,
+        determinism: Option<DeterminismReport>,
+        snapshot: Option<SnapshotReport>,
+    ) -> Self {
+        let cfg = world.config();
+        let geo = world.geography();
+        let metrics = TerrainMetrics::evaluate(geo, &cfg.generation);
+        Self::assemble(world, cfg, geo, metrics, timing, determinism, snapshot)
+    }
+
+    fn assemble(
+        world: &World,
+        cfg: &WorldConfig,
+        geo: &Geography,
+        metrics: TerrainMetrics,
+        timing: Option<TimingReport>,
+        determinism: Option<DeterminismReport>,
+        snapshot: Option<SnapshotReport>,
+    ) -> Self {
+        let stats = world.spatial().stats();
+        let calendar = CalendarProfile::from_tick(world.tick(), &cfg.time_profile);
+
+        let rng_streams: Vec<RngStreamReport> = world
+            .rng()
+            .streams()
+            .iter()
+            .map(|s| RngStreamReport {
+                id: s.id().as_str().to_string(),
+                draws: s.draws(),
+                enabled_in_stage0: matches!(
+                    s.id(),
+                    cv_core::RngStreamId::WorldGeneration
+                        | cv_core::RngStreamId::Environment
+                        | cv_core::RngStreamId::Experiment
+                ),
+            })
+            .collect();
+
+        Self {
+            report_version: 1,
+            generated_by: "cv-headless".to_string(),
+            sim_version: SIM_VERSION.to_string(),
+            schema_version: SCHEMA_VERSION,
+            generation_version: GENERATION_VERSION,
+            genome_version: GENOME_VERSION,
+            world_id: cfg.world_id.clone(),
+            seed: cfg.seed,
+            tick: world.tick(),
+            calendar: calendar.clone(),
+            grid: GridReport {
+                width: cfg.map_width,
+                height: cfg.map_height,
+                cells: cfg.cell_count() as u32,
+                bounds_sbl: [
+                    cfg.bounds.min_x,
+                    cfg.bounds.min_y,
+                    cfg.bounds.max_x,
+                    cfg.bounds.max_y,
+                ],
+                sbl_per_cell: cfg.unit_profile.sbl_per_cell,
+            },
+            units: UnitsReport {
+                length_unit: "SBL（标准体长）".to_string(),
+                time_unit: "Tick（1 Tick = 1 模拟分钟）".to_string(),
+                ticks_per_sim_day: cfg.time_profile.ticks_per_sim_day,
+                minutes_per_tick: cfg.time_profile.minutes_per_tick,
+            },
+            biography_clock: ClockReport {
+                elapsed_sim_days: calendar.elapsed_sim_days,
+                elapsed_sim_years: calendar.elapsed_sim_years,
+                note: calendar.note,
+            },
+            generation: GenerationReport {
+                style: cfg.generation.landmass_style.as_str().to_string(),
+                seed: cfg.generation.seed,
+                land_ratio_target: cfg.generation.land_ratio,
+                land_ratio_actual: metrics.land_ratio,
+                sea_level: geo.sea_level,
+                noise_octaves: cfg.generation.noise_octaves,
+                river_threshold: cfg.generation.river_accumulation_threshold,
+                lake_min_area_cells: cfg.generation.lake_min_area_cells,
+                generation_hash: format!("{:016x}", geo.generation_hash),
+            },
+            geography_checks: metrics.checks.clone(),
+            geography: metrics,
+            spatial_index: SpatialIndexReport {
+                bucket_size_sbl: world.spatial().bucket_size(),
+                entries: stats.entries,
+                buckets: stats.buckets,
+                max_bucket_occupancy: stats.max_bucket_occupancy,
+                note: "Stage 0 仅包含显式登记的观察探针，不含模拟生命".to_string(),
+            },
+            rng: RngReport {
+                streams: rng_streams,
+                total_draws: world.rng().total_draws(),
+                note: "各子流状态独立且随快照持久化；生成期噪声不使用运行态子流".to_string(),
+            },
+            id_allocator: IdAllocatorReport {
+                world_namespace: world.allocator().world_namespace(),
+                branch_namespace: world.allocator().branch_namespace(),
+                next_sequence: world.allocator().next_sequence(),
+                allocated_in_branch: world.allocator().allocated_in_branch(),
+                note: "ID = world_namespace(16b) + branch_namespace(16b) + sequence(32b)，永不回收"
+                    .to_string(),
+            },
+            snapshot,
+            timing,
+            determinism,
+            capabilities: capability_status(),
+            open_issues: open_issues(),
+        }
+    }
+
+    pub fn to_json_pretty(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_else(|e| format!("{{\"error\":\"{e}\"}}"))
+    }
+
+    pub fn all_geo_checks_passed(&self) -> bool {
+        self.geography_checks.iter().all(|c| c.passed)
+    }
+}
+
+/// Stage 0 能力状态（禁止把未实现项写成完成）。
+fn capability_status() -> Vec<CapabilityStatus> {
+    let mut list = Vec::new();
+    let items = [
+        (
+            "world_config",
+            "implemented",
+            "WorldConfig 含 world_id/seed/版本/尺度/生成配置，支持校验与序列化",
+        ),
+        (
+            "geography_generation",
+            "implemented",
+            "海陆、高程、山地/平原/盆地、河流骨架、湖泊骨架、地形分类；静态生成，无侵蚀",
+        ),
+        (
+            "rng_substreams",
+            "implemented",
+            "6 条独立子流（world_generation/environment/life_mutation/reproduction/disaster/experiment），状态可序列化",
+        ),
+        (
+            "organism_id_allocator",
+            "implemented",
+            "永久唯一 ID、分支命名空间隔离、快照恢复、不回退",
+        ),
+        (
+            "spatial_hash",
+            "implemented",
+            "注册/更新/移除/批量重建/邻域/半径/kNN，查询顺序固定",
+        ),
+        (
+            "tick_scheduler",
+            "implemented",
+            "暂停/单步/连续推进；倍率仅作用于运行控制层",
+        ),
+        (
+            "snapshot",
+            "implemented",
+            "完整配置+运行态+地理+实体持久化，派生缓存重建",
+        ),
+        (
+            "headless_cli",
+            "implemented",
+            "create/run/info/snapshot/map 子命令，无需 Tauri 或 WebView",
+        ),
+        (
+            "genome_v0_schema",
+            "interface_only",
+            "仅数据结构与校验；不做基因表达、突变应用、表型映射",
+        ),
+        (
+            "plant_growth",
+            "not_implemented",
+            "Stage 1 范围，本阶段未实现",
+        ),
+        (
+            "animal_feeding",
+            "not_implemented",
+            "Stage 1 范围，本阶段未实现",
+        ),
+        (
+            "energy_metabolism",
+            "not_implemented",
+            "Stage 1 范围，本阶段未实现",
+        ),
+        (
+            "cnp_cycle",
+            "not_implemented",
+            "Stage 1 范围，本阶段未实现（仅预留 LedgerEngine 边界）",
+        ),
+        (
+            "birth_death_reproduction",
+            "not_implemented",
+            "Stage 1 范围，本阶段未实现",
+        ),
+        (
+            "speciation",
+            "not_implemented",
+            "P2/P3 范围，本阶段未实现",
+        ),
+        (
+            "social_ecology",
+            "not_implemented",
+            "P2 范围，本阶段未实现",
+        ),
+        (
+            "era_evaluation",
+            "not_implemented",
+            "P2 范围，本阶段未实现",
+        ),
+        (
+            "tauri_ui",
+            "not_implemented",
+            "Stage 0 不交付 UI；UI 在 Stage 2 之后接入",
+        ),
+        (
+            "thermal_optimum_calibration",
+            "pending_calibration",
+            "GEN-007/008 与温度单位待基准机校准",
+        ),
+        (
+            "mutation_rate_calibration",
+            "pending_calibration",
+            "GEN-010/011 待校准",
+        ),
+        (
+            "sim_days_per_year",
+            "pending_calibration",
+            "CAL-002 模拟年长度待校准，报告中为 null",
+        ),
+        (
+            "performance_budget_5000",
+            "interface_only",
+            "已按 5000 实体规模实现索引与测试，但真实性能验收需基准机",
+        ),
+    ];
+    for (name, status, note) in items {
+        list.push(CapabilityStatus {
+            name: name.to_string(),
+            status: status.to_string(),
+            note: note.to_string(),
+        });
+    }
+    list
+}
+
+fn open_issues() -> Vec<String> {
+    vec![
+        "CAL-002 模拟年长度未校准：报告与日历中 elapsed_sim_years 为 null，不得据此推导纪元时长。"
+            .to_string(),
+        "GEN-007/008 温度性状与温度单位未校准：Stage 0 只保存 None，不设伪默认值。".to_string(),
+        "GEN-010/011 突变率未校准：mutation_profile 为 None 且 enabled=false。".to_string(),
+        "地形算法为 Stage 0 简化版（无侵蚀/板块运动），不得据其结论文本化地质真实性。"
+            .to_string(),
+        "SpatialHash 桶尺寸固定为 1 环境格；若后续出现体型跨度极大的个体需重新评估。"
+            .to_string(),
+        "organism_id 采用 64 位紧凑编码（16+16+32）；若单分支超 2^32 个体或世界超 2^16 需升级 schema。"
+            .to_string(),
+        "Tick/s 指标在本开发机测得，仅代表本机；5,000 个体与 100,000 Tick 门禁需在基准机复核。"
+            .to_string(),
+    ]
+}
+
+/// 运行控制状态报告（UI 层使用，不进模拟结果）。
+pub fn run_control_summary(control: &RunControl) -> String {
+    if control.paused {
+        format!("paused (speed {}x)", control.speed_multiplier)
+    } else {
+        format!("running (speed {}x)", control.speed_multiplier)
+    }
+}

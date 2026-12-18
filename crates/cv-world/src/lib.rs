@@ -1,0 +1,13 @@
+//! Codex Vitae 世界层。
+//!
+//! 承载“可复现世界”的全部内容：地理生成、静态地理数据、空间索引、
+//! Tick 调度、世界状态、快照与恢复、确定性报告。
+//!
+//! Stage 0 不包含生态、代谢、繁殖、死亡等 Stage 1 机制。
+
+pub mod geo;
+pub mod report;
+pub mod scheduler;
+pub mod snapshot;
+pub mod spatial;
+pub mod world;

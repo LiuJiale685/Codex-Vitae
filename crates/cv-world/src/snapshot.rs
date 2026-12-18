@@ -1,0 +1,645 @@
+//! 世界快照与恢复（技术架构 §9、参数手册 SNAP-001/002）。
+//!
+//! 格式：
+//!
+//! ```text
+//! magic       8 bytes   "CVITSNAP"
+//! format_ver  u32
+//! schema_ver  u32
+//! sim_ver     str
+//! payload_len u32
+//! checksum    u64       FNV-1a(payload)
+//! payload     ...       BinaryWriter 段
+//! ```
+//!
+//! 设计要点：
+//! - 派生缓存（`SpatialHash`、指标、里程表）不写入，加载后重建。
+//! - RNG 全部子流状态写入（JSON 序列化后的状态字段），恢复后可严格续跑。
+//! - ID 分配器状态写入，恢复后不会重发 ID。
+//! - 地理数据写入完整数组，保证不依赖“重新生成”即可复现（生成算法升级也能读旧档）。
+
+use std::path::Path;
+
+use cv_core::binary::{BinaryError, BinaryReader, BinaryWriter};
+use cv_core::hash::StableHasher;
+use cv_core::{
+    GenomeModules, GenomeV0, InitialWorldParams, MutationProfile, OrganismId, OrganismIdAllocator,
+    RngRegistry, SimulationProfile, TimeProfile, UnitProfile, WorldBounds, WorldConfig,
+    WorldGenerationConfig, WorldGenerationStyle,
+};
+
+use crate::geo::{FlowDir, Geography, LakeRecord, TerrainType, WatershedRecord};
+use crate::world::{ProbeEntity, World};
+
+pub const SNAPSHOT_MAGIC: &[u8; 8] = b"CVITSNAP";
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 1;
+
+/// 快照元信息（不写回世界，用于报告与校验）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotMeta {
+    pub format_version: u32,
+    pub schema_version: u32,
+    pub sim_version: String,
+    pub world_id: String,
+    pub tick: u64,
+    pub seed: u64,
+    pub payload_bytes: usize,
+    pub checksum: u64,
+}
+
+/// 序列化整个世界到字节。
+pub fn snapshot_to_bytes(world: &World) -> Vec<u8> {
+    let cfg = world.config();
+    let geo = world.geography();
+
+    let mut w = BinaryWriter::with_capacity(64 * 1024);
+
+    // --- WorldConfig ---
+    write_config(&mut w, cfg);
+
+    // --- 运行态 ---
+    w.u64(world.tick());
+    w.u64(world.ticks_executed());
+    w.u64(world.rollup_chain());
+
+    // RNG：全部子流以 JSON 状态写入（字段级精确恢复）。
+    let rng_json = serde_json::to_string(world.rng()).unwrap_or_else(|_| "{}".to_string());
+    w.str(&rng_json);
+
+    // ID 分配器。
+    let alloc_json = serde_json::to_string(world.allocator()).unwrap_or_else(|_| "{}".to_string());
+    w.str(&alloc_json);
+
+    // --- 地理 ---
+    write_geography(&mut w, geo);
+
+    // --- 探针实体 ---
+    let probes = world.probes_map();
+    w.u32(probes.len() as u32);
+    for probe in probes.values() {
+        w.u64(probe.id.raw());
+        w.f64(probe.x);
+        w.f64(probe.y);
+        w.u64(probe.spawned_at_tick);
+        write_genome(&mut w, &probe.genome);
+    }
+
+    let payload = w.into_vec();
+
+    let mut checksum_hasher = StableHasher::new().domain("cv.snapshot.checksum");
+    checksum_hasher.write_bytes(&payload);
+    let checksum = checksum_hasher.finish();
+
+    let mut out = BinaryWriter::with_capacity(payload.len() + 64);
+    out.raw_bytes(SNAPSHOT_MAGIC);
+    out.u32(SNAPSHOT_FORMAT_VERSION);
+    out.u32(cfg.schema_version);
+    out.str(&cfg.sim_version);
+    out.u32(payload.len() as u32);
+    out.u64(checksum);
+    out.raw_bytes(&payload);
+    out.into_vec()
+}
+
+/// 从字节恢复世界。派生缓存会自动重建。
+pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String> {
+    let mut r = BinaryReader::new(bytes);
+
+    let magic = r.raw_bytes(SNAPSHOT_MAGIC.len()).map_err(stringify_err)?;
+    if magic != &SNAPSHOT_MAGIC[..] {
+        return Err("不是 Codex Vitae 快照文件（magic 不匹配）".to_string());
+    }
+
+    let format_version = r.u32().map_err(stringify_err)?;
+    if format_version != SNAPSHOT_FORMAT_VERSION {
+        return Err(format!(
+            "不支持的快照格式版本 {format_version}，本构建支持 {SNAPSHOT_FORMAT_VERSION}"
+        ));
+    }
+
+    let schema_version = r.u32().map_err(stringify_err)?;
+    let sim_version = r.str().map_err(stringify_err)?;
+    let payload_len = r.u32().map_err(stringify_err)? as usize;
+    let expected_checksum = r.u64().map_err(stringify_err)?;
+    let payload = r.raw_bytes(payload_len).map_err(stringify_err)?;
+
+    if payload.len() != payload_len {
+        return Err(format!(
+            "快照 payload 长度不符：声明 {payload_len}，实际 {}",
+            payload.len()
+        ));
+    }
+
+    let mut checksum_hasher = StableHasher::new().domain("cv.snapshot.checksum");
+    checksum_hasher.write_bytes(payload);
+    let actual_checksum = checksum_hasher.finish();
+    if actual_checksum != expected_checksum {
+        return Err(format!(
+            "快照校验和不匹配：期望 {expected_checksum:016x}，实际 {actual_checksum:016x}"
+        ));
+    }
+
+    let mut p = BinaryReader::new(payload);
+    let config = read_config(&mut p)?;
+
+    if config.schema_version != schema_version {
+        return Err(format!(
+            "schema_version 不一致：快照 {schema_version} vs 配置 {}",
+            config.schema_version
+        ));
+    }
+
+    let tick = p.u64().map_err(stringify_err)?;
+    let ticks_executed = p.u64().map_err(stringify_err)?;
+    let rollup_chain = p.u64().map_err(stringify_err)?;
+
+    let rng_json = p.str().map_err(stringify_err)?;
+    let rng: RngRegistry = serde_json::from_str(&rng_json)
+        .map_err(|e| format!("RNG 状态解析失败: {e}"))?;
+
+    let alloc_json = p.str().map_err(stringify_err)?;
+    let allocator: OrganismIdAllocator = serde_json::from_str(&alloc_json)
+        .map_err(|e| format!("ID 分配器状态解析失败: {e}"))?;
+
+    let geography = read_geography(&mut p)?;
+
+    let probe_count = p.u32().map_err(stringify_err)? as usize;
+    let mut probes = std::collections::BTreeMap::new();
+    for _ in 0..probe_count {
+        let raw = p.u64().map_err(stringify_err)?;
+        let id = OrganismId::from_raw(raw);
+        let x = p.f64().map_err(stringify_err)?;
+        let y = p.f64().map_err(stringify_err)?;
+        let spawned_at_tick = p.u64().map_err(stringify_err)?;
+        let genome = read_genome(&mut p)?;
+        probes.insert(
+            id.raw(),
+            ProbeEntity {
+                id,
+                x,
+                y,
+                spawned_at_tick,
+                genome,
+            },
+        );
+    }
+
+    if p.remaining() != 0 {
+        return Err(format!("快照 payload 末尾有 {} 字节未消费", p.remaining()));
+    }
+
+    // 先构建一个空世界骨架，再覆盖状态。这里复用生成器会重新生成地理，
+    // 因此改为直接组装，避免“生成算法变更导致旧档不可读”。
+    let mut world = World::from_snapshot_parts(config, geography)?;
+    world.restore_parts(tick, ticks_executed, rollup_chain, rng, allocator, probes);
+    world.rebuild_caches()?;
+
+    let meta = SnapshotMeta {
+        format_version,
+        schema_version,
+        sim_version,
+        world_id: world.config().world_id.clone(),
+        tick: world.tick(),
+        seed: world.config().seed,
+        payload_bytes: payload.len(),
+        checksum: actual_checksum,
+    };
+
+    Ok((world, meta))
+}
+
+/// 写入文件。
+pub fn save_snapshot<P: AsRef<Path>>(world: &World, path: P) -> Result<SnapshotMeta, String> {
+    let bytes = snapshot_to_bytes(world);
+    std::fs::write(path.as_ref(), &bytes)
+        .map_err(|e| format!("写入快照失败 {}: {e}", path.as_ref().display()))?;
+    let mut r = BinaryReader::new(&bytes);
+    let _ = r.raw_bytes(SNAPSHOT_MAGIC.len()).map_err(stringify_err)?;
+    let format_version = r.u32().map_err(stringify_err)?;
+    let schema_version = r.u32().map_err(stringify_err)?;
+    let sim_version = r.str().map_err(stringify_err)?;
+    let payload_len = r.u32().map_err(stringify_err)? as usize;
+    let checksum = r.u64().map_err(stringify_err)?;
+    Ok(SnapshotMeta {
+        format_version,
+        schema_version,
+        sim_version,
+        world_id: world.config().world_id.clone(),
+        tick: world.tick(),
+        seed: world.config().seed,
+        payload_bytes: payload_len,
+        checksum,
+    })
+}
+
+/// 读取文件。
+pub fn load_snapshot<P: AsRef<Path>>(path: P) -> Result<(World, SnapshotMeta), String> {
+    let bytes = std::fs::read(path.as_ref())
+        .map_err(|e| format!("读取快照失败 {}: {e}", path.as_ref().display()))?;
+    snapshot_from_bytes(&bytes)
+}
+
+/// 校准日历视图（供报告使用；派生值不持久化）。
+pub fn calendar_of(world: &World) -> cv_core::CalendarProfile {
+    cv_core::CalendarProfile::from_tick(world.tick(), &world.config().time_profile)
+}
+
+fn stringify_err(e: BinaryError) -> String {
+    e.to_string()
+}
+
+// ----- WorldConfig -----
+
+fn write_config(w: &mut BinaryWriter, cfg: &WorldConfig) {
+    w.str(&cfg.world_id);
+    w.u64(cfg.seed);
+    w.str(&cfg.sim_version);
+    w.u32(cfg.schema_version);
+    w.u32(cfg.map_width);
+    w.u32(cfg.map_height);
+    w.f64(cfg.bounds.min_x);
+    w.f64(cfg.bounds.min_y);
+    w.f64(cfg.bounds.max_x);
+    w.f64(cfg.bounds.max_y);
+
+    // UnitProfile
+    w.u32(cfg.unit_profile.scale_version);
+    w.f64(cfg.unit_profile.sbl_per_cell);
+    w.f64(cfg.unit_profile.cells_per_sbl);
+
+    // TimeProfile
+    w.u32(cfg.time_profile.scale_version);
+    w.u64(cfg.time_profile.minutes_per_tick);
+    w.u64(cfg.time_profile.ticks_per_sim_day);
+    w.u32(cfg.time_profile.sim_days_per_year.unwrap_or(0));
+    w.bool(cfg.time_profile.sim_days_per_year.is_some());
+
+    // InitialWorldParams
+    w.f64(cfg.initial_world_params.gravity);
+    w.f64(cfg.initial_world_params.rotation_period_hours);
+    w.bool(cfg.initial_world_params.orbital_period_days.is_some());
+    w.f64(cfg.initial_world_params.orbital_period_days.unwrap_or(0.0));
+    w.f64(cfg.initial_world_params.axial_tilt_degrees);
+    w.f64(cfg.initial_world_params.atmosphere_pressure_baseline);
+    w.f64(cfg.initial_world_params.atmospheric_co2_c);
+
+    // SimulationProfile
+    w.bool(cfg.simulation_profile.dynamic_environment);
+    w.bool(cfg.simulation_profile.ecology_enabled);
+    w.bool(cfg.simulation_profile.social_ecology_enabled);
+    w.bool(cfg.simulation_profile.era_evaluation_enabled);
+
+    // WorldGenerationConfig
+    w.u64(cfg.generation.seed);
+    w.f64(cfg.generation.land_ratio);
+    w.f64(cfg.generation.relief_scale);
+    w.str(cfg.generation.landmass_style.as_str());
+    w.u32(cfg.generation.generation_version);
+    w.f64(cfg.generation.river_accumulation_threshold);
+    w.u32(cfg.generation.lake_min_area_cells);
+    w.u32(cfg.generation.noise_octaves);
+}
+
+fn read_config(r: &mut BinaryReader<'_>) -> Result<WorldConfig, String> {
+    let world_id = r.str().map_err(stringify_err)?;
+    let seed = r.u64().map_err(stringify_err)?;
+    let sim_version = r.str().map_err(stringify_err)?;
+    let schema_version = r.u32().map_err(stringify_err)?;
+    let map_width = r.u32().map_err(stringify_err)?;
+    let map_height = r.u32().map_err(stringify_err)?;
+    let bounds = WorldBounds {
+        min_x: r.f64().map_err(stringify_err)?,
+        min_y: r.f64().map_err(stringify_err)?,
+        max_x: r.f64().map_err(stringify_err)?,
+        max_y: r.f64().map_err(stringify_err)?,
+    };
+
+    let unit_profile = UnitProfile {
+        scale_version: r.u32().map_err(stringify_err)?,
+        sbl_per_cell: r.f64().map_err(stringify_err)?,
+        cells_per_sbl: r.f64().map_err(stringify_err)?,
+    };
+
+    let scale_version = r.u32().map_err(stringify_err)?;
+    let minutes_per_tick = r.u64().map_err(stringify_err)?;
+    let ticks_per_sim_day = r.u64().map_err(stringify_err)?;
+    let days_value = r.u32().map_err(stringify_err)?;
+    let has_days = r.bool().map_err(stringify_err)?;
+    let time_profile = TimeProfile {
+        scale_version,
+        minutes_per_tick,
+        ticks_per_sim_day,
+        sim_days_per_year: if has_days { Some(days_value) } else { None },
+    };
+
+    let gravity = r.f64().map_err(stringify_err)?;
+    let rotation_period_hours = r.f64().map_err(stringify_err)?;
+    let has_orbital = r.bool().map_err(stringify_err)?;
+    let orbital_value = r.f64().map_err(stringify_err)?;
+    let axial_tilt_degrees = r.f64().map_err(stringify_err)?;
+    let atmosphere_pressure_baseline = r.f64().map_err(stringify_err)?;
+    let atmospheric_co2_c = r.f64().map_err(stringify_err)?;
+    let initial_world_params = InitialWorldParams {
+        gravity,
+        rotation_period_hours,
+        orbital_period_days: if has_orbital { Some(orbital_value) } else { None },
+        axial_tilt_degrees,
+        atmosphere_pressure_baseline,
+        atmospheric_co2_c,
+    };
+
+    let simulation_profile = SimulationProfile {
+        dynamic_environment: r.bool().map_err(stringify_err)?,
+        ecology_enabled: r.bool().map_err(stringify_err)?,
+        social_ecology_enabled: r.bool().map_err(stringify_err)?,
+        era_evaluation_enabled: r.bool().map_err(stringify_err)?,
+    };
+
+    let gen_seed = r.u64().map_err(stringify_err)?;
+    let land_ratio = r.f64().map_err(stringify_err)?;
+    let relief_scale = r.f64().map_err(stringify_err)?;
+    let style_str = r.str().map_err(stringify_err)?;
+    let landmass_style = match style_str.as_str() {
+        "continental" => WorldGenerationStyle::Continental,
+        "archipelago" => WorldGenerationStyle::Archipelago,
+        "highland" => WorldGenerationStyle::Highland,
+        other => return Err(format!("未知的 landmass_style: {other}")),
+    };
+    let generation_version = r.u32().map_err(stringify_err)?;
+    let river_accumulation_threshold = r.f64().map_err(stringify_err)?;
+    let lake_min_area_cells = r.u32().map_err(stringify_err)?;
+    let noise_octaves = r.u32().map_err(stringify_err)?;
+
+    let generation = WorldGenerationConfig {
+        seed: gen_seed,
+        land_ratio,
+        relief_scale,
+        landmass_style,
+        generation_version,
+        river_accumulation_threshold,
+        lake_min_area_cells,
+        noise_octaves,
+    };
+
+    Ok(WorldConfig {
+        world_id,
+        seed,
+        sim_version,
+        schema_version,
+        map_width,
+        map_height,
+        bounds,
+        unit_profile,
+        time_profile,
+        initial_world_params,
+        simulation_profile,
+        generation,
+    })
+}
+
+// ----- Geography -----
+
+fn write_geography(w: &mut BinaryWriter, geo: &Geography) {
+    w.u32(geo.width);
+    w.u32(geo.height);
+    w.f64(geo.sea_level);
+    w.u64(geo.generation_hash);
+
+    w.u32(geo.elevation.len() as u32);
+    w.f64_slice(&geo.elevation);
+    w.f64_slice(&geo.slope);
+    w.f64_slice(&geo.aspect);
+    w.f64_slice(&geo.filled_elevation);
+    w.f64_slice(&geo.flow_accumulation);
+
+    for land in &geo.land_mask {
+        w.u8(u8::from(*land));
+    }
+    for t in &geo.terrain {
+        w.u8(t.code());
+    }
+    for d in &geo.flow_dir {
+        w.u8(d.code());
+    }
+    for id in &geo.basin_id {
+        w.u32(*id);
+    }
+    for id in &geo.lake_id {
+        w.u32(*id);
+    }
+    for r in &geo.is_river {
+        w.u8(u8::from(*r));
+    }
+
+    w.u32(geo.lakes.len() as u32);
+    for lake in &geo.lakes {
+        w.u32(lake.lake_id);
+        w.f64(lake.surface_elevation);
+        w.u32(lake.cell_count);
+        w.f64(lake.depth_max);
+        w.u32(lake.centroid_cell);
+        w.u32(lake.outlet_cell);
+        w.u8(u8::from(lake.in_closed_depression));
+    }
+
+    w.u32(geo.watersheds.len() as u32);
+    for ws in &geo.watersheds {
+        w.u32(ws.watershed_id);
+        w.u32(ws.cell_count);
+        w.u32(ws.outlet_cell);
+        w.str(ws.outlet_kind);
+        w.f64(ws.max_accumulation);
+    }
+}
+
+fn read_geography(r: &mut BinaryReader<'_>) -> Result<Geography, String> {
+    let width = r.u32().map_err(stringify_err)?;
+    let height = r.u32().map_err(stringify_err)?;
+    let sea_level = r.f64().map_err(stringify_err)?;
+    let generation_hash = r.u64().map_err(stringify_err)?;
+
+    let cell_count = r.u32().map_err(stringify_err)? as usize;
+    if cell_count != width as usize * height as usize {
+        return Err(format!(
+            "地理数组长度 {cell_count} 与网格 {}x{} 不匹配",
+            width, height
+        ));
+    }
+
+    let elevation = r.f64_vec(cell_count).map_err(stringify_err)?;
+    let slope = r.f64_vec(cell_count).map_err(stringify_err)?;
+    let aspect = r.f64_vec(cell_count).map_err(stringify_err)?;
+    let filled_elevation = r.f64_vec(cell_count).map_err(stringify_err)?;
+    let flow_accumulation = r.f64_vec(cell_count).map_err(stringify_err)?;
+
+    let mut land_mask = Vec::with_capacity(cell_count);
+    for _ in 0..cell_count {
+        land_mask.push(r.u8().map_err(stringify_err)? != 0);
+    }
+    let mut terrain = Vec::with_capacity(cell_count);
+    for _ in 0..cell_count {
+        let code = r.u8().map_err(stringify_err)?;
+        terrain.push(TerrainType::from_code(code).ok_or_else(|| format!("未知地形码 {code}"))?);
+    }
+    let mut flow_dir = Vec::with_capacity(cell_count);
+    for _ in 0..cell_count {
+        let code = r.u8().map_err(stringify_err)?;
+        flow_dir.push(FlowDir::from_code(code).ok_or_else(|| format!("未知流向码 {code}"))?);
+    }
+    let basin_id = r.u32_vec(cell_count).map_err(stringify_err)?;
+    let lake_id = r.u32_vec(cell_count).map_err(stringify_err)?;
+    let mut is_river = Vec::with_capacity(cell_count);
+    for _ in 0..cell_count {
+        is_river.push(r.u8().map_err(stringify_err)? != 0);
+    }
+
+    let lake_count = r.u32().map_err(stringify_err)? as usize;
+    let mut lakes = Vec::with_capacity(lake_count);
+    for _ in 0..lake_count {
+        lakes.push(LakeRecord {
+            lake_id: r.u32().map_err(stringify_err)?,
+            surface_elevation: r.f64().map_err(stringify_err)?,
+            cell_count: r.u32().map_err(stringify_err)?,
+            depth_max: r.f64().map_err(stringify_err)?,
+            centroid_cell: r.u32().map_err(stringify_err)?,
+            outlet_cell: r.u32().map_err(stringify_err)?,
+            in_closed_depression: r.u8().map_err(stringify_err)? != 0,
+        });
+    }
+
+    let ws_count = r.u32().map_err(stringify_err)? as usize;
+    let mut watersheds = Vec::with_capacity(ws_count);
+    for _ in 0..ws_count {
+        let watershed_id = r.u32().map_err(stringify_err)?;
+        let cell_count = r.u32().map_err(stringify_err)?;
+        let outlet_cell = r.u32().map_err(stringify_err)?;
+        let kind_str = r.str().map_err(stringify_err)?;
+        let outlet_kind: &'static str = match kind_str.as_str() {
+            "ocean" => "ocean",
+            "border" => "border",
+            "endorheic" => "endorheic",
+            "unresolved" => "unresolved",
+            other => return Err(format!("未知流域出口类型 {other}")),
+        };
+        watersheds.push(WatershedRecord {
+            watershed_id,
+            cell_count,
+            outlet_cell,
+            outlet_kind,
+            max_accumulation: r.f64().map_err(stringify_err)?,
+        });
+    }
+
+    Ok(Geography {
+        width,
+        height,
+        elevation,
+        sea_level,
+        land_mask,
+        terrain,
+        slope,
+        aspect,
+        filled_elevation,
+        flow_dir,
+        flow_accumulation,
+        basin_id,
+        lake_id,
+        is_river,
+        lakes,
+        watersheds,
+        generation_hash,
+    })
+}
+
+// ----- Genome -----
+
+fn write_genome(w: &mut BinaryWriter, g: &GenomeV0) {
+    w.u16(g.genome_version);
+    w.f64(g.core_traits.body_scale);
+    w.f64(g.core_traits.maintenance_rate);
+    w.f64(g.core_traits.activity_power);
+    w.f64(g.core_traits.movement_efficiency);
+    w.f64(g.core_traits.perception_range);
+    w.f64(g.core_traits.water_retention);
+    w.bool(g.core_traits.thermal_optimum.is_some());
+    w.f64(g.core_traits.thermal_optimum.unwrap_or(0.0));
+    w.bool(g.core_traits.thermal_tolerance.is_some());
+    w.f64(g.core_traits.thermal_tolerance.unwrap_or(0.0));
+    w.f64(g.core_traits.reproductive_investment);
+
+    w.u8(match g.modules.trophic_mode {
+        cv_core::TrophicMode::Producer => 0,
+        cv_core::TrophicMode::Consumer => 1,
+        cv_core::TrophicMode::Decomposer => 2,
+    });
+    w.bool(g.modules.motile);
+    w.bool(g.modules.sexual_reproduction);
+    w.bool(g.modules.detritus_processing);
+    w.bool(g.modules.photosynthesis);
+
+    w.bool(g.mutation_profile.mutation_rate.is_some());
+    w.f64(g.mutation_profile.mutation_rate.unwrap_or(0.0));
+    w.bool(g.mutation_profile.mutation_sigma.is_some());
+    w.f64(g.mutation_profile.mutation_sigma.unwrap_or(0.0));
+    w.f64(g.mutation_profile.large_mutation_multiplier);
+    w.bool(g.mutation_profile.enabled);
+}
+
+fn read_genome(r: &mut BinaryReader<'_>) -> Result<GenomeV0, String> {
+    let genome_version = r.u16().map_err(stringify_err)?;
+    let body_scale = r.f64().map_err(stringify_err)?;
+    let maintenance_rate = r.f64().map_err(stringify_err)?;
+    let activity_power = r.f64().map_err(stringify_err)?;
+    let movement_efficiency = r.f64().map_err(stringify_err)?;
+    let perception_range = r.f64().map_err(stringify_err)?;
+    let water_retention = r.f64().map_err(stringify_err)?;
+    let has_thermal_opt = r.bool().map_err(stringify_err)?;
+    let thermal_opt = r.f64().map_err(stringify_err)?;
+    let has_thermal_tol = r.bool().map_err(stringify_err)?;
+    let thermal_tol = r.f64().map_err(stringify_err)?;
+    let reproductive_investment = r.f64().map_err(stringify_err)?;
+
+    let trophic_code = r.u8().map_err(stringify_err)?;
+    let trophic_mode = match trophic_code {
+        0 => cv_core::TrophicMode::Producer,
+        1 => cv_core::TrophicMode::Consumer,
+        2 => cv_core::TrophicMode::Decomposer,
+        other => return Err(format!("未知营养功能群码 {other}")),
+    };
+    let modules = GenomeModules {
+        trophic_mode,
+        motile: r.bool().map_err(stringify_err)?,
+        sexual_reproduction: r.bool().map_err(stringify_err)?,
+        detritus_processing: r.bool().map_err(stringify_err)?,
+        photosynthesis: r.bool().map_err(stringify_err)?,
+    };
+
+    let has_rate = r.bool().map_err(stringify_err)?;
+    let rate = r.f64().map_err(stringify_err)?;
+    let has_sigma = r.bool().map_err(stringify_err)?;
+    let sigma = r.f64().map_err(stringify_err)?;
+    let large_mutation_multiplier = r.f64().map_err(stringify_err)?;
+    let mutation_enabled = r.bool().map_err(stringify_err)?;
+
+    Ok(GenomeV0 {
+        genome_version,
+        core_traits: cv_core::CoreTraits {
+            body_scale,
+            maintenance_rate,
+            activity_power,
+            movement_efficiency,
+            perception_range,
+            water_retention,
+            thermal_optimum: if has_thermal_opt { Some(thermal_opt) } else { None },
+            thermal_tolerance: if has_thermal_tol { Some(thermal_tol) } else { None },
+            reproductive_investment,
+        },
+        modules,
+        mutation_profile: MutationProfile {
+            mutation_rate: if has_rate { Some(rate) } else { None },
+            mutation_sigma: if has_sigma { Some(sigma) } else { None },
+            large_mutation_multiplier,
+            enabled: mutation_enabled,
+        },
+    })
+}
