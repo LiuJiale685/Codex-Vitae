@@ -18,6 +18,7 @@ use cv_core::{
     OrganismId, OrganismIdAllocator, RngRegistry, RngStreamId, WorldConfig,
 };
 
+use crate::archive::{Archive, DeathCauseCategory, OriginType};
 use crate::env::{EnvironmentField, EnvironmentFieldParams, InitialPools};
 use crate::geo::{self, Geography, TerrainType};
 use crate::ledger::{ElementTotals, Ledger, LedgerBalance};
@@ -80,6 +81,8 @@ pub struct World {
     last_reproduction: Option<ReproductionStats>,
     /// 累计出生记录（Stage 1 只保留最近若干，完整档案在 `archive` 中）。
     recent_births: Vec<BirthRecord>,
+    /// 个体档案与谱系 DAG。
+    archive: Archive,
     /// 每个 Tick 结算的账本快照，用于实时监测与验收。
     last_balance: Option<LedgerBalance>,
     /// 最近一次账本相对残差超阈值的 Tick（应为空）。
@@ -181,6 +184,7 @@ impl World {
             reproduction: ReproductionParams::default(),
             last_reproduction: None,
             recent_births: Vec::new(),
+            archive: Archive::new(),
             last_balance: None,
             ledger_violations: Vec::new(),
             rollup_chain: INITIAL_ROLLUP,
@@ -240,6 +244,7 @@ impl World {
             reproduction: ReproductionParams::default(),
             last_reproduction: None,
             recent_births: Vec::new(),
+            archive: Archive::new(),
             last_balance: None,
             ledger_violations: Vec::new(),
             rollup_chain: INITIAL_ROLLUP,
@@ -339,6 +344,11 @@ impl World {
     /// 最近出生的后代记录（上限 `MAX_RECENT_BIRTHS`，跨 Tick 保留）。
     pub fn recent_births(&self) -> &[BirthRecord] {
         &self.recent_births
+    }
+
+    /// 个体档案与谱系（只读）。
+    pub fn archive(&self) -> &Archive {
+        &self.archive
     }
 
     /// 账本相对残差曾超阈值的 Tick 列表（应为空）。
@@ -475,6 +485,9 @@ impl World {
                         1.0,
                     );
                     self.spatial.insert(id, x, y)?;
+                    self.archive
+                        .record_founder(id, self.tick, x, y, OriginType::Founder)
+                        .map_err(|e| format!("初始个体档案写入失败: {e}"))?;
                     self.organisms.insert(organism);
                     seq += 1;
                     placed = true;
@@ -639,6 +652,16 @@ impl World {
             self.tick,
         );
         changes += repro_stats.offspring_count as u32;
+        // 档案事务：出生记录与亲子边成对写入，失败直接中止（不静默丢档）。
+        for b in &births {
+            let parents: Vec<OrganismId> = match b.parent_b {
+                Some(pb) => vec![b.parent_a, pb],
+                None => vec![b.parent_a],
+            };
+            self.archive
+                .record_birth(b.child_id, b.tick, b.x, b.y, &parents, None)
+                .unwrap_or_else(|e| panic!("出生档案写入失败: {e}"));
+        }
         if self.recent_births.len() + births.len() > MAX_RECENT_BIRTHS {
             let overflow = self.recent_births.len() + births.len() - MAX_RECENT_BIRTHS;
             let drop_n = overflow.min(self.recent_births.len());
@@ -647,13 +670,23 @@ impl World {
         self.recent_births.extend(births);
         self.last_reproduction = Some(repro_stats);
 
-        let (mortality_stats, _events) = mortality::process_mortality(
+        let (mortality_stats, events) = mortality::process_mortality(
             &mut self.organisms,
             &mut self.environment,
             &mut self.ledger,
             &self.ecology,
             self.tick,
         );
+        for e in &events {
+            let cause = match e.cause {
+                mortality::DeathCause::Starvation => DeathCauseCategory::Starvation,
+                mortality::DeathCause::OldAge => DeathCauseCategory::OldAge,
+                mortality::DeathCause::MassLoss => DeathCauseCategory::MassLoss,
+            };
+            self.archive
+                .record_death_idempotent(e.organism_id, e.tick, e.x, e.y, cause)
+                .unwrap_or_else(|err| panic!("死亡档案写入失败: {err}"));
+        }
         changes += mortality_stats.died as u32;
         changes
     }
@@ -750,6 +783,7 @@ impl World {
         h.write_f64(totals.n);
         h.write_f64(totals.p);
         h.write_f64(self.total_energy());
+        h.write_u64(self.archive.state_hash());
 
         h.finish()
     }

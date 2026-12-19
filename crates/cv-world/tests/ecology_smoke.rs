@@ -54,3 +54,42 @@ fn same_seed_gives_same_state_hash() {
     let c = seeded_world(8, 120);
     assert_ne!(a.full_state_hash(), c.full_state_hash());
 }
+
+#[test]
+fn archive_records_founders_and_deaths() {
+    let mut world = seeded_world(20240101, 60);
+    // 播种时每个个体都必须有出生档案，且亲代为 0。
+    assert_eq!(world.archive().birth_count(), 60);
+    assert_eq!(world.archive().edge_count(), 0);
+    for o in world.organisms().iter() {
+        let b = world.archive().birth(o.id).expect("创始个体应有出生档案");
+        assert_eq!(b.parent_count(), 0);
+    }
+
+    for _ in 0..200 {
+        world.tick_once();
+    }
+    // 死亡个体必须有唯一死亡档案；存活个体不得有死亡档案。
+    let mut dead_count = 0usize;
+    for o in world.organisms().iter() {
+        if o.is_alive() {
+            assert!(!world.archive().is_dead(o.id));
+        } else {
+            dead_count += 1;
+        }
+    }
+    assert_eq!(world.archive().death_count(), dead_count);
+    assert_eq!(world.archive().unresolved_parents(), 0);
+}
+
+#[test]
+fn archive_state_hash_is_reproducible() {
+    let mut a = seeded_world(11, 80);
+    let mut b = seeded_world(11, 80);
+    for _ in 0..30 {
+        a.tick_once();
+        b.tick_once();
+    }
+    assert_eq!(a.archive().state_hash(), b.archive().state_hash());
+    assert_eq!(a.full_state_hash(), b.full_state_hash());
+}
