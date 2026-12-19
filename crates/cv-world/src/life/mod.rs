@@ -634,7 +634,11 @@ impl Population {
         self.organisms.len()
     }
 
-    /// 活体数量（`len()` 包含已死亡但仍留在集合中的个体，统计一律用这个）。
+    /// 活体数量。
+    ///
+    /// `World::run_life` 在死亡阶段结束后会把尸体从集合中删除，因此正常
+    /// 推进后 `len() == alive_count()`；保留本方法是因为单独调用
+    /// `process_mortality`（单元测试、诊断）时集合里仍可能留有尸体。
     pub fn alive_count(&self) -> usize {
         self.organisms.values().filter(|o| o.is_alive()).count()
     }

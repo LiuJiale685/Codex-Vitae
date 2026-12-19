@@ -1,0 +1,559 @@
+{
+  "report_version": 1,
+  "generated_by": "cv-headless",
+  "sim_version": "0.1.0-stage0",
+  "schema_version": 1,
+  "generation_version": 1,
+  "genome_version": 0,
+  "world_id": "world-0000000000003039",
+  "seed": 12345,
+  "tick": 600,
+  "calendar": {
+    "tick": 600,
+    "elapsed_sim_minutes": 600.0,
+    "elapsed_sim_days": 0.4166666666666667,
+    "elapsed_sim_years": null,
+    "note": "游戏内部归一化时间，不映射地球地质年代"
+  },
+  "grid": {
+    "width": 128,
+    "height": 128,
+    "cells": 16384,
+    "bounds_sbl": [
+      0.0,
+      0.0,
+      1280.0,
+      1280.0
+    ],
+    "sbl_per_cell": 10.0
+  },
+  "units": {
+    "length_unit": "SBL（标准体长）",
+    "time_unit": "Tick（1 Tick = 1 模拟分钟）",
+    "ticks_per_sim_day": 1440,
+    "minutes_per_tick": 1
+  },
+  "biography_clock": {
+    "elapsed_sim_days": 0.4166666666666667,
+    "elapsed_sim_years": null,
+    "note": "游戏内部归一化时间，不映射地球地质年代"
+  },
+  "generation": {
+    "style": "continental",
+    "seed": 12345,
+    "land_ratio_target": 0.45,
+    "land_ratio_actual": 0.449951171875,
+    "sea_level": 0.3034384144966047,
+    "noise_octaves": 6,
+    "river_threshold": 24.0,
+    "lake_min_area_cells": 6,
+    "generation_hash": "026fa0e978dcb27c"
+  },
+  "geography": {
+    "cell_count": 16384,
+    "land_cells": 7372,
+    "land_ratio": 0.449951171875,
+    "ocean_cells": 9012,
+    "lake_cells": 116,
+    "river_cells": 493,
+    "beach_cells": 520,
+    "plains_cells": 3495,
+    "basin_cells": 123,
+    "hills_cells": 1757,
+    "mountain_cells": 868,
+    "coastline_cells": 739,
+    "coastline_roughness": 2.427989717129649,
+    "largest_landmass_ratio": 0.9172544763971785,
+    "landmass_count": 25,
+    "mean_elevation": 0.34414588339543867,
+    "elevation_stddev": 0.1524658788930387,
+    "mean_land_elevation": 0.47691771575116254,
+    "river_length_sbl": 5774.995667241132,
+    "river_density": 0.06687466087900162,
+    "river_max_drop": 0.05058616368624047,
+    "river_downhill_ratio": 1.0,
+    "lake_count": 6,
+    "lake_depression_fit_ratio": 1.0,
+    "lake_closed_ratio": 0.0,
+    "watershed_count": 794,
+    "largest_watershed_ratio": 0.09156266956049919,
+    "watershed_outlet_resolved_ratio": 1.0,
+    "plausibility_score": 0.9834183431961024,
+    "generation_hash": 175535835106292348,
+    "checks": [
+      {
+        "id": "GEO-001",
+        "name": "陆地比例接近目标值",
+        "value": 0.449951171875,
+        "threshold": "目标 0.45 ± 0.06（绝对偏差）",
+        "passed": true
+      },
+      {
+        "id": "GEO-002",
+        "name": "陆地空间连通（存在主大陆）",
+        "value": 0.9172544763971785,
+        "threshold": "最大陆块 ≥ 0.55 的陆地面积（按陆块风格）",
+        "passed": true
+      },
+      {
+        "id": "GEO-003",
+        "name": "海岸线具分形曲折（非规则几何）",
+        "value": 2.427989717129649,
+        "threshold": "海岸粗糙度 ≥ 0.35",
+        "passed": true
+      },
+      {
+        "id": "GEO-004",
+        "name": "河流沿高程下降（无上坡河段）",
+        "value": 1.0,
+        "threshold": "≥ 0.999 的河道格下游不高于上游",
+        "passed": true
+      },
+      {
+        "id": "GEO-005",
+        "name": "湖泊与洼地/汇水结构匹配",
+        "value": 1.0,
+        "threshold": "所有湖泊均由洼地填充产生且湖面=溢出点高程（比值 = 1.0）",
+        "passed": true
+      },
+      {
+        "id": "GEO-006",
+        "name": "存在可识别的地形分层",
+        "value": 0.8301682040151926,
+        "threshold": "平原+丘陵+山地 ≥ 0.5 的陆地面积",
+        "passed": true
+      },
+      {
+        "id": "GEO-007",
+        "name": "河网具有主干（存在大河）",
+        "value": 0.05058616368624047,
+        "threshold": "河流最大落差 > 0.05（归一化高程）",
+        "passed": true
+      },
+      {
+        "id": "GEO-008",
+        "name": "高程分布具有起伏",
+        "value": 0.1524658788930387,
+        "threshold": "高程标准差 ≥ 0.05",
+        "passed": true
+      },
+      {
+        "id": "GEO-009",
+        "name": "流域出口可解析",
+        "value": 1.0,
+        "threshold": "≥ 0.6 的流域出口通向海洋或地图边界",
+        "passed": true
+      }
+    ]
+  },
+  "geography_checks": [
+    {
+      "id": "GEO-001",
+      "name": "陆地比例接近目标值",
+      "value": 0.449951171875,
+      "threshold": "目标 0.45 ± 0.06（绝对偏差）",
+      "passed": true
+    },
+    {
+      "id": "GEO-002",
+      "name": "陆地空间连通（存在主大陆）",
+      "value": 0.9172544763971785,
+      "threshold": "最大陆块 ≥ 0.55 的陆地面积（按陆块风格）",
+      "passed": true
+    },
+    {
+      "id": "GEO-003",
+      "name": "海岸线具分形曲折（非规则几何）",
+      "value": 2.427989717129649,
+      "threshold": "海岸粗糙度 ≥ 0.35",
+      "passed": true
+    },
+    {
+      "id": "GEO-004",
+      "name": "河流沿高程下降（无上坡河段）",
+      "value": 1.0,
+      "threshold": "≥ 0.999 的河道格下游不高于上游",
+      "passed": true
+    },
+    {
+      "id": "GEO-005",
+      "name": "湖泊与洼地/汇水结构匹配",
+      "value": 1.0,
+      "threshold": "所有湖泊均由洼地填充产生且湖面=溢出点高程（比值 = 1.0）",
+      "passed": true
+    },
+    {
+      "id": "GEO-006",
+      "name": "存在可识别的地形分层",
+      "value": 0.8301682040151926,
+      "threshold": "平原+丘陵+山地 ≥ 0.5 的陆地面积",
+      "passed": true
+    },
+    {
+      "id": "GEO-007",
+      "name": "河网具有主干（存在大河）",
+      "value": 0.05058616368624047,
+      "threshold": "河流最大落差 > 0.05（归一化高程）",
+      "passed": true
+    },
+    {
+      "id": "GEO-008",
+      "name": "高程分布具有起伏",
+      "value": 0.1524658788930387,
+      "threshold": "高程标准差 ≥ 0.05",
+      "passed": true
+    },
+    {
+      "id": "GEO-009",
+      "name": "流域出口可解析",
+      "value": 1.0,
+      "threshold": "≥ 0.6 的流域出口通向海洋或地图边界",
+      "passed": true
+    }
+  ],
+  "spatial_index": {
+    "bucket_size_sbl": 10.0,
+    "entries": 4695,
+    "buckets": 709,
+    "max_bucket_occupancy": 24,
+    "note": "Stage 1 起索引登记全部活体个体与观察探针"
+  },
+  "rng": {
+    "streams": [
+      {
+        "id": "world_generation",
+        "draws": 0,
+        "enabled_in_stage0": true
+      },
+      {
+        "id": "environment",
+        "draws": 22468,
+        "enabled_in_stage0": true
+      },
+      {
+        "id": "life_mutation",
+        "draws": 0,
+        "enabled_in_stage0": false
+      },
+      {
+        "id": "reproduction",
+        "draws": 0,
+        "enabled_in_stage0": false
+      },
+      {
+        "id": "disaster",
+        "draws": 0,
+        "enabled_in_stage0": false
+      },
+      {
+        "id": "experiment",
+        "draws": 0,
+        "enabled_in_stage0": true
+      }
+    ],
+    "total_draws": 22468,
+    "note": "各子流状态独立且随快照持久化；生成期噪声不使用运行态子流"
+  },
+  "id_allocator": {
+    "world_namespace": 24657,
+    "branch_namespace": 0,
+    "next_sequence": 5000,
+    "allocated_in_branch": 5000,
+    "note": "ID = world_namespace(16b) + branch_namespace(16b) + sequence(32b)，永不回收"
+  },
+  "snapshot": null,
+  "timing": {
+    "generation_ms": 27.420099999999998,
+    "simulation_ms": 4849.3408,
+    "ticks_advanced": 600,
+    "ticks_per_second": 123.7281570311577,
+    "microseconds_per_tick": 8082.234666666666,
+    "timing_source": "std::time::Instant（墙钟，含调度开销）"
+  },
+  "determinism": {
+    "initial_state_hash": 14045838896227986230,
+    "final_state_hash": 7373590752466202701,
+    "rollup_chain": 3730872769161606106,
+    "geography_hash": 175535835106292348,
+    "comparison": null
+  },
+  "ecology": {
+    "population": {
+      "alive": 4695,
+      "producers": 2750,
+      "consumers": 1500,
+      "decomposers": 445,
+      "organism_elements": [
+        27734.908338545825,
+        4160.236250782363,
+        554.6981667709244
+      ],
+      "organism_energy_reserve": 35670.30605565024,
+      "organism_structural_energy": 1386745.4169273116,
+      "sexual_births": 0,
+      "asexual_births": 0
+    },
+    "environment_pools": {
+      "atmosphere_co2_c": 1001864.2399024063,
+      "available_n": 147719.6359849314,
+      "available_p": 29525.284797990855,
+      "detritus_c": 207841.81817054836,
+      "detritus_n": 31176.272725582225,
+      "detritus_p": 4156.836363410576,
+      "detritus_energy": 7274463.6359691825,
+      "static_field_hash": "1de447bd8e56823e",
+      "pools_hash": "29b932cb701eaaf7"
+    },
+    "ledger": {
+      "energy": {
+        "initial": 815117.7576904836,
+        "current": 8696879.358952144,
+        "dissipation": 1156950.0763170633,
+        "external_input": 9038711.677578827,
+        "residual": -1.043081283569336e-7,
+        "relative_residual": 1.0585542305368998e-14
+      },
+      "carbon": {
+        "initial": 1016280.9664086389,
+        "current": 1237440.9664115005,
+        "dissipation": 0.0,
+        "external_input": 221160.00000000227,
+        "residual": 2.859393134713173e-6,
+        "relative_residual": 2.3107309458259145e-12
+      },
+      "nitrogen": {
+        "initial": 149882.14496129577,
+        "current": 183056.144961296,
+        "dissipation": 0.0,
+        "external_input": 33174.000000000386,
+        "residual": -1.4551915228366852e-10,
+        "relative_residual": 7.949427336320006e-16
+      },
+      "phosphorus": {
+        "initial": 29813.619328172776,
+        "current": 34236.81932817236,
+        "dissipation": 0.0,
+        "external_input": 4423.199999999977,
+        "residual": -3.92901711165905e-10,
+        "relative_residual": 1.1475999198400843e-14
+      },
+      "negative_pool_events": 0,
+      "violation_ticks": [],
+      "threshold": 1e-6,
+      "passed": true
+    },
+    "archive": {
+      "births": 5000,
+      "deaths": 305,
+      "parent_child_edges": 0,
+      "unresolved_parents": 0,
+      "max_generation_observed": 0,
+      "deaths_by_cause": [
+        305,
+        0,
+        0,
+        0
+      ],
+      "state_hash": "40f8c74b6645ff01"
+    },
+    "events": {
+      "total_recorded": 305,
+      "retained": 305,
+      "max_events": 4096,
+      "counts": [
+        {
+          "kind": "death",
+          "count": 305
+        }
+      ],
+      "sequence_hash": "e910efb68d89d61c",
+      "state_hash": "a6b7d793de9da178"
+    },
+    "gates": [
+      {
+        "id": "LEDGER-001",
+        "name": "能量相对残差",
+        "passed": true,
+        "observed": "1.059e-14",
+        "threshold": "≤ 1e-6"
+      },
+      {
+        "id": "LEDGER-002",
+        "name": "碳相对残差",
+        "passed": true,
+        "observed": "2.311e-12",
+        "threshold": "≤ 1e-6"
+      },
+      {
+        "id": "LEDGER-003",
+        "name": "氮相对残差",
+        "passed": true,
+        "observed": "7.949e-16",
+        "threshold": "≤ 1e-6"
+      },
+      {
+        "id": "LEDGER-004",
+        "name": "磷相对残差",
+        "passed": true,
+        "observed": "1.148e-14",
+        "threshold": "≤ 1e-6"
+      },
+      {
+        "id": "LEDGER-006",
+        "name": "资源池不得为负",
+        "passed": true,
+        "observed": "0 次",
+        "threshold": "0 次"
+      },
+      {
+        "id": "POP-002",
+        "name": "初始个体 500（可配）",
+        "passed": false,
+        "observed": "5000",
+        "threshold": "500"
+      },
+      {
+        "id": "POP-001",
+        "name": "5,000 个体压测",
+        "passed": true,
+        "observed": "峰值 5000（压测负载 0）",
+        "threshold": "≥ 5,000"
+      },
+      {
+        "id": "PERF-001",
+        "name": "吞吐与 p95 延迟",
+        "passed": true,
+        "observed": "123.7 Tick/s，p50 8.026 ms，p95 10.639 ms",
+        "threshold": "≥ 60 Tick/s 且 p95 ≤ 16.7 ms"
+      },
+      {
+        "id": "TEST-001",
+        "name": "100,000 Tick 无崩溃",
+        "passed": false,
+        "observed": "600 Tick，崩溃 否",
+        "threshold": "≥ 100,000 Tick 且不崩溃"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "name": "world_config",
+      "status": "implemented",
+      "note": "WorldConfig 含 world_id/seed/版本/尺度/生成配置，支持校验与序列化"
+    },
+    {
+      "name": "geography_generation",
+      "status": "implemented",
+      "note": "海陆、高程、山地/平原/盆地、河流骨架、湖泊骨架、地形分类；静态生成，无侵蚀"
+    },
+    {
+      "name": "rng_substreams",
+      "status": "implemented",
+      "note": "6 条独立子流（world_generation/environment/life_mutation/reproduction/disaster/experiment），状态可序列化"
+    },
+    {
+      "name": "organism_id_allocator",
+      "status": "implemented",
+      "note": "永久唯一 ID、分支命名空间隔离、快照恢复、不回退"
+    },
+    {
+      "name": "spatial_hash",
+      "status": "implemented",
+      "note": "注册/更新/移除/批量重建/邻域/半径/kNN，查询顺序固定"
+    },
+    {
+      "name": "tick_scheduler",
+      "status": "implemented",
+      "note": "暂停/单步/连续推进；倍率仅作用于运行控制层"
+    },
+    {
+      "name": "snapshot",
+      "status": "implemented",
+      "note": "完整配置+运行态+地理+实体持久化，派生缓存重建"
+    },
+    {
+      "name": "headless_cli",
+      "status": "implemented",
+      "note": "create/run/info/snapshot/map 子命令，无需 Tauri 或 WebView"
+    },
+    {
+      "name": "genome_v0_schema",
+      "status": "interface_only",
+      "note": "仅数据结构与校验；不做基因表达、突变应用、表型映射"
+    },
+    {
+      "name": "plant_growth",
+      "status": "implemented",
+      "note": "生产者按光/水/养分限制固碳并分配到储备、结构与根区；叶片-根分配随环境调制"
+    },
+    {
+      "name": "animal_feeding",
+      "status": "implemented",
+      "note": "消费者按维持代谢定标需求，空间最近邻寻猎，受猎物体重比例上限与可存活质量下限约束"
+    },
+    {
+      "name": "energy_metabolism",
+      "status": "implemented",
+      "note": "异速维持代谢、呼吸耗散、储备-生长分配、饥饿掉健康、质量损失判死"
+    },
+    {
+      "name": "cnp_cycle",
+      "status": "implemented",
+      "note": "C/N/P 三元素双账本（生物量 + 环境池），每次转移同时记账，相对残差门禁 ≤ 1e-6"
+    },
+    {
+      "name": "birth_death_reproduction",
+      "status": "implemented",
+      "note": "无性/有性两条路径、亲代投资、后代继承与变异、容量上限、死因分类、谱系档案"
+    },
+    {
+      "name": "speciation",
+      "status": "not_implemented",
+      "note": "P2/P3 范围，本阶段未实现"
+    },
+    {
+      "name": "social_ecology",
+      "status": "not_implemented",
+      "note": "P2 范围，本阶段未实现"
+    },
+    {
+      "name": "era_evaluation",
+      "status": "not_implemented",
+      "note": "P2 范围，本阶段未实现"
+    },
+    {
+      "name": "tauri_ui",
+      "status": "not_implemented",
+      "note": "Stage 0 不交付 UI；UI 在 Stage 2 之后接入"
+    },
+    {
+      "name": "thermal_optimum_calibration",
+      "status": "pending_calibration",
+      "note": "GEN-007/008 与温度单位待基准机校准"
+    },
+    {
+      "name": "mutation_rate_calibration",
+      "status": "pending_calibration",
+      "note": "GEN-010/011 待校准"
+    },
+    {
+      "name": "sim_days_per_year",
+      "status": "pending_calibration",
+      "note": "CAL-002 模拟年长度待校准，报告中为 null"
+    },
+    {
+      "name": "performance_budget_5000",
+      "status": "interface_only",
+      "note": "已按 5000 实体规模实现索引与测试，但真实性能验收需基准机"
+    }
+  ],
+  "open_issues": [
+    "CAL-002 模拟年长度未校准：报告与日历中 elapsed_sim_years 为 null，不得据此推导纪元时长。",
+    "GEN-007/008 温度性状与温度单位未校准：Stage 1 只保存 None，不设伪默认值。",
+    "GEN-010/011 突变率未校准：mutation_profile 为 None 且 enabled=false。",
+    "地形算法为 Stage 0 简化版（无侵蚀/板块运动），不得据其结论文本化地质真实性。",
+    "SpatialHash 桶尺寸固定为 1 环境格；若后续出现体型跨度极大的个体需重新评估。",
+    "organism_id 采用 64 位紧凑编码（16+16+32）；若单分支超 2^32 个体或世界超 2^16 需升级 schema。",
+    "Tick/s 指标在本开发机测得，仅代表本机；5,000 个体与 100,000 Tick 门禁需在基准机复核。"
+  ]
+}

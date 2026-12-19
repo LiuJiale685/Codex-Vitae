@@ -82,6 +82,12 @@ pub struct World {
     reproduction: ReproductionParams,
     /// 外部背景补给（安全网）。默认关闭，开启后全部投放量登记为外部输入。
     safety_net: crate::env::SafetyNetParams,
+    /// 活体容量上限（POP-001 硬上限）。`u32::MAX` 表示不限制。
+    ///
+    /// 该值来自基线配置的 `population.max_count`。历史实现只解析、不执行，
+    /// 导致活体从 500 一路涨到 4,992 仍在增长，单 Tick 成本升到 59 ms
+    /// （PERF-001 实测掉到 30 Tick/s）。容量上限必须在繁殖阶段真正生效。
+    max_population: u32,
     /// 本 Tick 的繁殖统计（供报告读取）。
     last_reproduction: Option<ReproductionStats>,
     /// 累计出生记录（Stage 1 只保留最近若干，完整档案在 `archive` 中）。
@@ -120,6 +126,15 @@ pub struct WorldBuildOptions {
     pub reproduction: ReproductionParams,
     /// 外部背景补给（安全网，默认关闭）。
     pub safety_net: crate::env::SafetyNetParams,
+    /// 初始资源池分布（默认按格投放 20 N / 4 P）。
+    ///
+    /// 提供该入口是为了让「单一元素限制」可通过对照实验验证（TEST-004~006），
+    /// 而不是只能在参数手册里声明。
+    pub initial_pools: InitialPools,
+    /// 初始大气碳库（碳质量单位）。
+    pub atmosphere_c: f64,
+    /// 活体容量上限（POP-001 硬上限）。`0` 表示不限制。
+    pub max_population: u32,
 }
 
 impl WorldBuildOptions {
@@ -133,6 +148,9 @@ impl WorldBuildOptions {
             allometry: AllometryCoefficients::default(),
             reproduction: ReproductionParams::default(),
             safety_net: crate::env::SafetyNetParams::default(),
+            initial_pools: InitialPools::default(),
+            atmosphere_c: DEFAULT_ATMOSPHERE_CO2_C,
+            max_population: 0,
         }
     }
 
@@ -177,6 +195,24 @@ impl WorldBuildOptions {
         self.safety_net = safety_net;
         self
     }
+
+    /// 覆盖初始资源池分布。
+    pub fn with_initial_pools(mut self, initial_pools: InitialPools) -> Self {
+        self.initial_pools = initial_pools;
+        self
+    }
+
+    /// 覆盖初始大气碳库。
+    pub fn with_atmosphere_c(mut self, atmosphere_c: f64) -> Self {
+        self.atmosphere_c = atmosphere_c;
+        self
+    }
+
+    /// 覆盖活体容量上限（0 表示不限制）。
+    pub fn with_max_population(mut self, max_population: u32) -> Self {
+        self.max_population = max_population;
+        self
+    }
 }
 
 const MAX_RECENT_TICKS: usize = 256;
@@ -199,6 +235,13 @@ impl World {
         options.allometry.validate()?;
         options.reproduction.validate()?;
         options.safety_net.validate()?;
+        options.initial_pools.validate()?;
+        if !options.atmosphere_c.is_finite() || options.atmosphere_c < 0.0 {
+            return Err(format!(
+                "初始大气碳库必须为非负有限值，当前 {}",
+                options.atmosphere_c
+            ));
+        }
 
         let generated = geo::generate(
             &config.generation,
@@ -221,8 +264,8 @@ impl World {
         let environment = EnvironmentField::build(
             &generated.geography,
             &environment_params,
-            &InitialPools::default(),
-            DEFAULT_ATMOSPHERE_CO2_C,
+            &options.initial_pools,
+            options.atmosphere_c,
             config.unit_profile.sbl_per_cell,
         )?;
 
@@ -249,6 +292,11 @@ impl World {
             allometry,
             reproduction,
             safety_net,
+            max_population: if options.max_population == 0 {
+                u32::MAX
+            } else {
+                options.max_population
+            },
             last_reproduction: None,
             recent_births: Vec::new(),
             archive: Archive::new(),
@@ -312,6 +360,7 @@ impl World {
             allometry: AllometryCoefficients::default(),
             reproduction: ReproductionParams::default(),
             safety_net: crate::env::SafetyNetParams::default(),
+            max_population: u32::MAX,
             last_reproduction: None,
             recent_births: Vec::new(),
             archive: Archive::new(),
@@ -760,7 +809,8 @@ impl World {
     }
 
     /// 环境阶段：推进个体年龄。
-    fn advance_age(&mut self) -> u32 {        let mut aged = 0u32;
+    fn advance_age(&mut self) -> u32 {
+        let mut aged = 0u32;
         for o in self.organisms.iter_mut() {
             if o.is_alive() {
                 o.age_ticks += 1;
@@ -813,6 +863,7 @@ impl World {
             &self.allometry,
             &time,
             self.tick,
+            self.max_population,
         );
         changes += repro_stats.offspring_count as u32;
         // 档案事务：出生记录与亲子边成对写入，失败直接中止（不静默丢档）。
@@ -889,6 +940,11 @@ impl World {
             // 死亡个体必须立刻移出空间索引，否则索引会持续保留尸体，
             // 后续邻域查询（配偶搜索、捕食）会命中死个体。
             self.spatial.remove(e.organism_id);
+            // 也必须从个体集合中删除。历史实现只移出空间索引，尸体永久留在
+            // `organisms` 里，导致每 Tick 的遍历成本随「累计死亡数」线性增长：
+            // 实测 10,000 Tick 时活体 3,422 有 121 Tick/s，20,000 Tick 时活体
+            // 仅 1,360 却掉到 40 Tick/s。档案与事件已独立留档，删除不影响历史。
+            self.organisms.remove(e.organism_id);
         }
         changes += mortality_stats.died as u32;
         changes
@@ -1099,6 +1155,19 @@ impl World {
             parent_child_edges: self.archive.edge_count() as u64,
             unresolved_parents: self.archive.unresolved_parents(),
             max_generation_observed: self.archive.max_generation(),
+            deaths_by_cause: {
+                let mut counts = [0u64; 4];
+                for record in self.archive.death_records() {
+                    let idx = match record.cause_category {
+                        crate::archive::DeathCauseCategory::Starvation => 0,
+                        crate::archive::DeathCauseCategory::OldAge => 1,
+                        crate::archive::DeathCauseCategory::MassLoss => 2,
+                        crate::archive::DeathCauseCategory::External => 3,
+                    };
+                    counts[idx] += 1;
+                }
+                counts
+            },
             state_hash: format!("{:016x}", self.archive.state_hash()),
         };
 
@@ -1187,11 +1256,22 @@ impl World {
         gates.push(GateReport {
             id: "PERF-001".to_string(),
             name: "吞吐与 p95 延迟".to_string(),
-            passed: inputs.ticks_per_second >= 60.0 && inputs.p95_tick_ms <= 16.7,
-            observed: format!(
-                "{:.1} Tick/s，p50 {:.3} ms，p95 {:.3} ms",
-                inputs.ticks_per_second, inputs.p50_tick_ms, inputs.p95_tick_ms
-            ),
+            // 未逐 Tick 采样时无法判定延迟，标为未通过并注明原因。
+            // 若把「未采集」当成 0 ms，该项会无条件通过，属于假通过。
+            passed: inputs.perf_sampled
+                && inputs.ticks_per_second >= 60.0
+                && inputs.p95_tick_ms <= 16.7,
+            observed: if inputs.perf_sampled {
+                format!(
+                    "{:.1} Tick/s，p50 {:.3} ms，p95 {:.3} ms",
+                    inputs.ticks_per_second, inputs.p50_tick_ms, inputs.p95_tick_ms
+                )
+            } else {
+                format!(
+                    "{:.1} Tick/s，未逐 Tick 采样（未开启 --perf），延迟未验证",
+                    inputs.ticks_per_second
+                )
+            },
             threshold: "≥ 60 Tick/s 且 p95 ≤ 16.7 ms".to_string(),
         });
         gates.push(GateReport {

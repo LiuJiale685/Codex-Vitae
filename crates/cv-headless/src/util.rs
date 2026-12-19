@@ -54,6 +54,7 @@ pub fn build_world(cmd: &Command) -> Result<(World, f64), String> {
                 .with_safety_net(b.safety_net)
                 .with_environment(b.environment.clone())
                 .with_initial_population(initial_population_for(cmd, b))
+                .with_max_population(b.max_population)
         }
         None => {
             let config = build_config(cmd)?;

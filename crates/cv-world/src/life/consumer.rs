@@ -49,16 +49,6 @@ pub struct ConsumerStats {
     pub travelled: f64,
 }
 
-/// 猎物判定：活体、非自身、且为生产者或分解者。
-fn is_prey(predator: OrganismId, candidate: &super::Organism) -> bool {
-    candidate.id != predator
-        && candidate.is_alive()
-        && matches!(
-            candidate.trophic_mode(),
-            TrophicMode::Producer | TrophicMode::Decomposer
-        )
-}
-
 /// 是否是可被摄食的对象（不含「非自身」判定，供每 Tick 的猎物集合使用）。
 fn is_prey_id(candidate: &super::Organism) -> bool {
     candidate.is_alive()
@@ -187,7 +177,7 @@ pub fn process_consumers(
 
     for id in feeders {
         stats.processed += 1;
-        let (px, py, perception, own_c) = {
+        let (px, py, perception) = {
             let Some(o) = population.get(id) else {
                 continue;
             };
@@ -195,7 +185,6 @@ pub fn process_consumers(
                 o.x,
                 o.y,
                 o.genome.core_traits.perception_range.max(0.0),
-                o.element_c,
             )
         };
 
@@ -217,24 +206,61 @@ pub fn process_consumers(
             continue;
         };
 
-        // 计算可摄入碳量。
+        // 计算可摄入碳量。猎物保护下限与死亡判据共用 `viable_mass_floor`，
+        // 否则幼体猎物的可食量恒为 0，整条捕食链断开。
         let (prey_c, prey_min) = {
             let Some(prey) = population.get(prey_id) else {
                 continue;
             };
-            let min_mass = params.mortality.min_viable_mass_fraction * prey.phenotype.body_mass;
+            let min_mass = super::mortality::viable_mass_floor(prey, params);
             let min_c = stoich.carbon_of_total_mass(min_mass);
             (prey.element_c, min_c)
         };
 
-        let demand_c = own_c * consumer.max_prey_mass_fraction_per_tick;
+        // ---- 摄食需求由代谢驱动 ----
+        //
+        // `max_prey_mass_fraction_per_tick` 的语义是「单次摄食最多带走**猎物**
+        // 碳量的比例」，属于猎物侧的保护上限，不是捕食者侧的需求。曾把它直接
+        // 当作需求（每 Tick 吃下自身体重的 25%，折合每模拟日 360 倍自重），
+        // 而生产者每 Tick 只能净固碳约 1%，捕食者必然先啃光猎物再集体饿死：
+        // 实测 150 个消费者在 600 Tick 内全灭，同期生产者反增 4 倍。
+        //
+        // 正确口径：目标摄取能量 = 维持代谢 + 至多再用一份维持量补储备；
+        // 再按同化效率与活体能量密度折算成需要的碳量，最后才受猎物保护上限夹逼。
+        // 正确口径：摄取目标按**成体**维持代谢定标（幼体要为生长额外摄食），
+        // 再按同化效率与活体能量密度折算成需要的碳量，最后受猎物保护上限夹逼。
+        //
+        // 注意不能把摄取目标绑在当前 `mass_scale` 上：那样幼体需求小 → 只够
+        // 维持与补储备 → 没有余量生长 → `mass_scale` 永远上不去，形成死锁
+        // （实测消费者幼体 `mass_scale` 恒为 0.098，永不成熟、永不繁殖）。
+        let (demand, mature_intake) = {
+            let Some(predator) = population.get(id) else {
+                continue;
+            };
+            let (temperature, moisture) = match env.cell_of_world(predator.x, predator.y) {
+                Some(c) => (env.temperature_at(c), env.moisture_at(c)),
+                None => (1.0, 0.5),
+            };
+            let env_factor = super::environment_factor(&predator.genome, temperature, moisture);
+            let mature_demand = predator.phenotype.maintenance_e * env_factor.max(0.0);
+            let demand = mature_demand * predator.mass_scale().max(0.0);
+            (demand, mature_demand * 2.0)
+        };
+
+        let need_c = if density.living_biomass > 0.0 {
+            mature_intake / density.living_biomass / consumer.assimilation_efficiency.max(1e-9)
+        } else {
+            0.0
+        };
+
         let edible = (prey_c - prey_min).max(0.0);
-        let mut ingest_c = demand_c.min(edible);
-        if ingest_c < demand_c * 0.999 {
-            // 猎物已接近下限，不再摄食，避免把猎物一口吃到 0。
-            ingest_c = ingest_c.min(edible);
-        }
-        if ingest_c < consumer.min_prey_mass {
+        let bite_cap = prey_c * consumer.max_prey_mass_fraction_per_tick;
+        let ingest_c = need_c.min(bite_cap).min(edible).max(0.0);
+        // `min_prey_mass` 是「猎物还剩多少才值得吃」的门槛（猎物侧），
+        // 不是「本次要吃多少」的门槛（捕食者侧）。按维持代谢折算的实际
+        // 需求只有 1e-3 量级，若拿它和 0.01 比，所有捕食者会永远判定
+        // 「不值得吃」并在 100 Tick 内饿死。
+        if edible < consumer.min_prey_mass || ingest_c <= 0.0 {
             respire_without_food(population, ledger, params, id, &mut stats);
             continue;
         }
@@ -282,24 +308,13 @@ pub fn process_consumers(
         //
         // 分配顺序：
         //   1. 维持代谢（环境因子缩放）由同化能量支付，不足部分由储备补；
-        //   2. 余量先补储备，超出上限的部分直接耗散；
-        //   3. 其余同化碳转为结构生长。
+        //   2. 余量先补储备；
+        //   3. 储备已满后**剩余的同化能量全部转为结构生长**。
+        //
+        // 早期实现把「超出储备上限」的部分直接记耗散，导致储备一满就把所有
+        // 能量倒掉：实测消费者 `mass_scale` 长期恒为 1.0，永远长不到成熟质量、
+        // 永远不繁殖。溢出应当用于生长，只有真正无法利用的能量才是耗散。
         let assimilated_energy = assimilated * density.living_biomass;
-        let cell = env.cell_of_world(px, py);
-        let (temperature, moisture) = match cell {
-            Some(c) => (env.temperature_at(c), env.moisture_at(c)),
-            None => (1.0, 0.5),
-        };
-        let (genome_factor, base_demand) = population
-            .get(id)
-            .map(|o| {
-                (
-                    super::environment_factor(&o.genome, temperature, moisture),
-                    o.phenotype.maintenance_e * o.mass_scale().max(0.0),
-                )
-            })
-            .unwrap_or((1.0, 0.0));
-        let demand = base_demand * genome_factor;
 
         let Some(predator) = population.get_mut(id) else {
             continue;
@@ -320,16 +335,16 @@ pub fn process_consumers(
                 (predator.health + params.mortality.health_recovery_per_tick).min(1.0);
         }
 
-        // 2) 余量补储备，溢出真实耗散。
+        // 2) 余量补储备（`add_energy_reserve` 返回放不下的部分）。
         let rest = (assimilated_energy - from_food).max(0.0);
         let overflow =
             predator.add_energy_reserve(rest, params.reserve.max_fraction_of_maintenance);
         let to_reserve = rest - overflow;
-        ledger.energy.record_dissipation(overflow);
 
-        // 3) 呼吸离体碳 = 为维持支付的 + 转入储备的 + 溢出的（全部折回碳量）。
+        // 3) 呼吸离体碳 = 为维持支付的 + 转入储备的（储备不计入元素质量）。
+        //    放不进储备的 `overflow` 不耗散，而是留在体内转为结构生长。
         let respired_c = if density.living_biomass > 0.0 {
-            ((from_food + to_reserve + overflow) / density.living_biomass).min(assimilated)
+            ((from_food + to_reserve) / density.living_biomass).min(assimilated)
         } else {
             0.0
         };
@@ -507,7 +522,10 @@ mod tests {    use super::*;
         let (x, y) = land_center(&geo);
         let mut pop = Population::new();
         let mut prey = make(Archetype::FastProducer, 1, x, y, 10.0);
-        // 把猎物压到可存活下限以下。
+        // 把猎物设为已成熟，再压到成体可存活下限以下。
+        // 未成熟个体的下限按当前质量取（见 `viable_mass_floor`），
+        // 对幼体用成体下限会让所有幼体猎物恒不可食。
+        prey.age_ticks = prey.maturity_ticks;
         let floor = 0.1 * prey.phenotype.body_mass;
         let share = floor / prey.body_mass;
         prey.element_c *= share;

@@ -65,16 +65,19 @@ fn archive_records_founders_and_deaths() {
     for _ in 0..200 {
         world.tick_once();
     }
-    // 死亡个体必须有唯一死亡档案；存活个体不得有死亡档案。
-    let mut dead_count = 0usize;
+    // 尸体在死亡阶段结束后即从集合中删除（否则每 Tick 成本随累计死亡数增长），
+    // 因此这里改用「活体都没有死亡档案 + 死亡档案数 > 0」来校验一致性。
+    let mut alive = 0usize;
     for o in world.organisms().iter() {
         if o.is_alive() {
+            alive += 1;
             assert!(!world.archive().is_dead(o.id));
         } else {
-            dead_count += 1;
+            panic!("死亡个体不应继续留在个体集合中");
         }
     }
-    assert_eq!(world.archive().death_count(), dead_count);
+    assert!(world.archive().death_count() > 0, "200 Tick 内应有死亡");
+    assert_eq!(world.organisms().len(), alive);
     assert_eq!(world.archive().unresolved_parents(), 0);
 }
 

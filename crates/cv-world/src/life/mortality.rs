@@ -83,7 +83,39 @@ pub struct MortalityStats {
     pub dissipated_energy: f64,
 }
 
+/// 可存活质量下限（干物质总质量）。
+///
+/// ## 为什么下限必须按发育阶段区分
+///
+/// `phenotype.body_mass` 是基因组在满质量下的**成体目标质量**，而
+/// `min_viable_mass_fraction`（默认 0.25）是按成体目标定义的存活下限。
+/// 后代的初始质量只占成体目标的 7%–18%（亲代投入比例除以后代数），
+/// 因此若对幼体也套用成体下限，会出现两个连锁缺陷：
+///
+/// 1. **判死**：每一个新生儿都会在出生当 Tick 被判「质量过低」而死
+///    ——实测 24,000 Tick 内 5,187 例 MassLoss 死亡即由此产生；
+/// 2. **断链**：消费者用同一公式算「猎物还剩多少可吃」，于是所有幼体
+///    猎物的可食量恒为 0，捕食关系被彻底切断（实测消费者从 89 衰减到 0，
+///    而生产者涨到 1,558）。
+///
+/// LIFE-001 已定义成熟年龄，说明幼体阶段是模型内生的。因此：
+/// - **已成熟**：下限 = `fraction × 成体目标质量`，达不到即发育失败；
+/// - **未成熟**：下限 = `fraction × 当前质量`，语义是「不得被一口气吃到零」，
+///   而不是「必须已经是成体」。幼体本来就小，这不是质量流失。
+///
+/// 死亡判据与捕食保护共用本函数，避免两处口径漂移。
+pub fn viable_mass_floor(organism: &Organism, params: &EcologyParams) -> f64 {
+    let fraction = params.mortality.min_viable_mass_fraction;
+    if organism.age_ticks >= organism.maturity_ticks {
+        fraction * organism.phenotype.body_mass
+    } else {
+        fraction * organism.body_mass
+    }
+}
+
 /// 判定某个体是否应死亡。
+///
+/// 质量判据只对已成熟个体生效，理由见 [`viable_mass_floor`]。
 fn death_cause(organism: &Organism, params: &EcologyParams) -> Option<DeathCause> {
     if organism.health <= 0.0 {
         return Some(DeathCause::Starvation);
@@ -91,8 +123,9 @@ fn death_cause(organism: &Organism, params: &EcologyParams) -> Option<DeathCause
     if organism.age_ticks >= organism.lifespan_ticks {
         return Some(DeathCause::OldAge);
     }
-    let floor = params.mortality.min_viable_mass_fraction * organism.phenotype.body_mass;
-    if organism.body_mass < floor {
+    if organism.age_ticks >= organism.maturity_ticks
+        && organism.body_mass < viable_mass_floor(organism, params)
+    {
         return Some(DeathCause::MassLoss);
     }
     None
@@ -291,7 +324,9 @@ mod tests {
         let id = OrganismId::compose(1, 0, 1);
         {
             let o = pop.get_mut(id).unwrap();
-            // 压到可存活下限（0.25 × 目标质量）以下，触发 MassLoss。
+            // 质量判据只对已成熟个体生效（未成熟个体的下限按当前质量算），
+            // 因此这里把个体推进到成熟期之后再压到成体下限以下。
+            o.age_ticks = o.maturity_ticks;
             let shrink = o.body_mass * 0.1;
             let share = shrink / o.body_mass;
             o.element_c *= share;
@@ -301,6 +336,26 @@ mod tests {
         }
         let (stats, _events) = process_mortality(&mut pop, &mut env, &mut ledger, &params, 0);
         assert_eq!(stats.mass_loss, 1);
+    }
+
+    #[test]
+    fn juvenile_below_adult_floor_is_not_mass_loss() {
+        // 幼体质量只占成体目标的 10%，低于 `min_viable_mass_fraction`，
+        // 但幼体本来就小，不应判「质量过低」死亡；否则每个新生儿出生即死。
+        let (mut pop, mut env, mut ledger) = setup();
+        let params = EcologyParams::default();
+        let id = OrganismId::compose(1, 0, 1);
+        {
+            let o = pop.get_mut(id).unwrap();
+            o.age_ticks = 0;
+            let share = 0.10;
+            o.element_c *= share;
+            o.element_n *= share;
+            o.element_p *= share;
+            o.body_mass = o.element_c + o.element_n + o.element_p;
+        }
+        let (stats, _events) = process_mortality(&mut pop, &mut env, &mut ledger, &params, 0);
+        assert_eq!(stats.mass_loss, 0, "幼体不应因体型小被判质量过低");
     }
 
     #[test]

@@ -236,28 +236,82 @@ impl SpatialHash {
         let r2 = radius * radius;
         let min_key = self.bucket_key(x - radius, y - radius);
         let max_key = self.bucket_key(x + radius, y + radius);
-        let mut best: Option<(f64, SpatialEntry)> = None;
+
+        // 按「桶到查询点的矩形最近距离」升序扫描，一旦当前最优解的距离
+        // 不大于某桶的最近距离，该桶内所有点都不可能更优，直接跳过。
+        //
+        // 个体在生产者斑块附近高度聚集时（实测单桶可达 188 个），
+        // 半径内常常只有 2×2 个桶，逐个全量扫描让单 Tick 成本随活体数
+        // 超线性上升（5,000 个体时消费者阶段 57 ms）。按距离升序扫描后，
+        // 最近桶一旦命中即可剪掉其余桶，而结果与全量扫描完全一致。
+        let mut buckets: Vec<((i32, i32), f64)> = Vec::new();
         for bx in min_key.0..=max_key.0 {
             for by in min_key.1..=max_key.1 {
-                let Some(set) = self.buckets.get(&(bx, by)) else {
+                if !self.buckets.contains_key(&(bx, by)) {
                     continue;
+                }
+                // 桶覆盖 [bx, bx+1) × [by, by+1) 个 bucket_size。
+                let lo_x = bx as f64 * self.bucket_size;
+                let hi_x = lo_x + self.bucket_size;
+                let lo_y = by as f64 * self.bucket_size;
+                let hi_y = lo_y + self.bucket_size;
+                let dx = if x < lo_x {
+                    lo_x - x
+                } else if x > hi_x {
+                    x - hi_x
+                } else {
+                    0.0
                 };
-                for (raw, xb, yb) in set.iter() {
-                    let ex = f64::from_bits(*xb);
-                    let ey = f64::from_bits(*yb);
-                    let dx = ex - x;
-                    let dy = ey - y;
-                    let d2 = dx * dx + dy * dy;
-                    if d2 > r2 {
-                        continue;
-                    }
-                    let id = OrganismId::from_raw(*raw);
-                    if !pred(id) {
-                        continue;
-                    }
-                    if best.map_or(true, |(bd, _)| d2 < bd) {
-                        best = Some((d2, SpatialEntry { id, x: ex, y: ey }));
-                    }
+                let dy = if y < lo_y {
+                    lo_y - y
+                } else if y > hi_y {
+                    y - hi_y
+                } else {
+                    0.0
+                };
+                buckets.push(((bx, by), dx * dx + dy * dy));
+            }
+        }
+        // 距离相同按桶坐标排序，保证遍历顺序完全确定。
+        buckets.sort_by(|a, b| {
+            a.1.partial_cmp(&b.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.0.cmp(&b.0))
+        });
+
+        let mut best: Option<(f64, SpatialEntry)> = None;
+        for (key, bucket_dist2) in buckets {
+            // 剪枝：桶内任何点的距离平方都 ≥ bucket_dist2。
+            // 用 `>` 而非 `>=`，保证「距离相同取 ID 小者」仍能跨桶比较。
+            if let Some((bd, _)) = best {
+                if bucket_dist2 > bd {
+                    continue;
+                }
+            }
+            let Some(set) = self.buckets.get(&key) else {
+                continue;
+            };
+            for (raw, xb, yb) in set.iter() {
+                let ex = f64::from_bits(*xb);
+                let ey = f64::from_bits(*yb);
+                let dx = ex - x;
+                let dy = ey - y;
+                let d2 = dx * dx + dy * dy;
+                if d2 > r2 {
+                    continue;
+                }
+                let id = OrganismId::from_raw(*raw);
+                if !pred(id) {
+                    continue;
+                }
+                // 距离更小则替换；距离完全相同则取 ID 更小者。
+                // 该比较与遍历顺序无关，等价于「全量按 (距离, ID) 取首个」。
+                let better = match best {
+                    None => true,
+                    Some((bd, be)) => d2 < bd || (d2 == bd && id.raw() < be.id.raw()),
+                };
+                if better {
+                    best = Some((d2, SpatialEntry { id, x: ex, y: ey }));
                 }
             }
         }

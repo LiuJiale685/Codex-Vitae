@@ -59,6 +59,8 @@ pub enum FailureReason {
     ParentWouldDie,
     /// 有性路径找不到配偶。
     NoMate,
+    /// 活体已达容量上限（POP-001 硬上限），本 Tick 不再产出后代。
+    CapacityReached,
 }
 
 impl FailureReason {
@@ -70,11 +72,12 @@ impl FailureReason {
             FailureReason::InsufficientEnergy => "insufficient_energy",
             FailureReason::ParentWouldDie => "parent_would_die",
             FailureReason::NoMate => "no_mate",
+            FailureReason::CapacityReached => "capacity_reached",
         }
     }
 
     /// 全部原因，保证报告输出顺序稳定。
-    pub fn all() -> [FailureReason; 6] {
+    pub fn all() -> [FailureReason; 7] {
         [
             FailureReason::Immature,
             FailureReason::InCooldown,
@@ -82,6 +85,7 @@ impl FailureReason {
             FailureReason::InsufficientEnergy,
             FailureReason::ParentWouldDie,
             FailureReason::NoMate,
+            FailureReason::CapacityReached,
         ]
     }
 }
@@ -344,10 +348,18 @@ pub fn process_reproduction(
     allometry: &AllometryCoefficients,
     time: &TimeProfile,
     tick: u64,
+    max_population: u32,
 ) -> (ReproductionStats, Vec<BirthRecord>) {
     let mut stats = ReproductionStats::default();
     let mut births: Vec<BirthRecord> = Vec::new();
     let candidates = population.ids();
+    // 活体计数在循环外取一次，之后随产出递增。
+    //
+    // `Population::alive_count()` 是全量遍历，放在循环里就变成 O(n²)：
+    // 实测 5,000 个体时繁殖阶段单 Tick 耗时 12 ms 以上，且质量校验失败
+    // 的个体也会重复付这份代价。容量判定只需要当前活体总数，
+    // 用累加变量即可，语义与每次重新遍历完全一致。
+    let mut alive = population.alive_count() as u64;
 
     for id in candidates {
         // 快照亲代：后续需要可变借用种群，不能长借。
@@ -401,7 +413,15 @@ pub fn process_reproduction(
         };
 
         // 亲代投资：按 `reproductive_investment` 比例转移自身碳。
-        let offspring_count = parent_a.life_history.offspring_count.max(1) as u32;
+        // 容量上限会截断本胎的实际后代数，投资额必须按**实际产出数**分摊，
+        // 否则超出的碳会被扣走却没有对应后代（账本看似闭合但语义错误）。
+        let slots = (max_population as u64).saturating_sub(alive);
+        if slots == 0 {
+            stats.fail(FailureReason::CapacityReached);
+            continue;
+        }
+        let offspring_count = (parent_a.life_history.offspring_count.max(1) as u32)
+            .min(slots.min(u32::MAX as u64) as u32);
         let investment_frac = parent_a.genome.core_traits.reproductive_investment;
         let own_c = parent_a.element_c;
         let total_invested_c = own_c * investment_frac;
@@ -531,6 +551,7 @@ pub fn process_reproduction(
                 genome_hash: genome_fingerprint,
             });
             stats.offspring_count += 1;
+            alive += 1;
             stats.funnel.born += 1;
             if mate.is_some() {
                 stats.sexual_births += 1;
@@ -645,6 +666,7 @@ mod tests {
             &allometry,
             &TimeProfile::default(),
             10,
+            u32::MAX,
         );
 
         assert!(stats.offspring_count > 0, "应至少产出一个后代");
@@ -685,6 +707,7 @@ mod tests {
             &allometry,
             &TimeProfile::default(),
             10,
+            u32::MAX,
         );
 
         assert!(stats.sexual_births > 0, "应有有性后代");
@@ -719,6 +742,7 @@ mod tests {
             &allometry,
             &TimeProfile::default(),
             10,
+            u32::MAX,
         );
 
         assert_eq!(stats.offspring_count, 0);
@@ -750,6 +774,7 @@ mod tests {
             &allometry,
             &TimeProfile::default(),
             10,
+            u32::MAX,
         );
         assert_eq!(stats.offspring_count, 0);
         assert_eq!(stats.failures.get("immature"), Some(&1));
@@ -809,6 +834,7 @@ mod tests {
             &allometry,
             &TimeProfile::default(),
             10,
+            u32::MAX,
         );
         let after = pop.element_totals();
         assert!(

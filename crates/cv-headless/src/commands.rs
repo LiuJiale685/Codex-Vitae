@@ -212,6 +212,7 @@ fn cmd_run(cmd: &Command) -> Result<u8, String> {
             ticks_per_second: timing.ticks_per_second,
             p50_tick_ms: p50,
             p95_tick_ms: p95,
+            perf_sampled: cmd.perf,
         };
         let report = world.ecology_report(&inputs);
         print_ecology_summary(&report, cmd.perf);
@@ -592,6 +593,10 @@ fn print_ecology_summary(report: &EcologyReport, perf: bool) {
     println!(
         "  档案         : 出生 {} / 死亡 {} / 亲子边 {} / 未解析亲代 {} / 最大世代 {}",
         a.births, a.deaths, a.parent_child_edges, a.unresolved_parents, a.max_generation_observed
+    );
+    println!(
+        "  死因         : 饥饿 {} / 寿终 {} / 质量过低 {} / 外部 {}",
+        a.deaths_by_cause[0], a.deaths_by_cause[1], a.deaths_by_cause[2], a.deaths_by_cause[3]
     );
     let ev = &report.events;
     println!(

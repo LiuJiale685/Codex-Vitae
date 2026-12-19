@@ -131,21 +131,30 @@ pub fn process_decomposers(
             env.release_atmosphere_c(mineralized);
             stats.fed += 1;
 
-            // 能量：取走的碎屑能量 − 同化出去的结构能 = 余量。
-            // 余量全部用于维持代谢或化为热，不存在「既不进组织也不耗散」的去处。
+            // 能量结算：同化出去的结构能已离体，余量为可用能量。
+            //
+            // 与消费者同样必须「先维持、再补储备、最后耗散」，否则储备只出不进：
+            // 分解者的初始储备会在数百 Tick 内被维持代谢耗光，随后全体饿死，
+            // 碎屑无人矿化，可利用 N/P 只减不增，整个食物网随之崩溃。
             let available_energy = (take_energy - take_energy_used).max(0.0);
             let demand = maintenance_e * mass_scale;
-            let from_reserve = (demand - available_energy).max(0.0).min({
-                population.get(id).map(|o| o.energy_reserve).unwrap_or(0.0)
-            });
-            let oxidised = available_energy.min(demand);
-            let dissipated = available_energy + from_reserve;
-            ledger.energy.record_dissipation(dissipated);
-            stats.respired_energy += dissipated;
+            let from_food = available_energy.min(demand);
+            let shortfall = (demand - from_food).max(0.0);
+            let reserve = population.get(id).map(|o| o.energy_reserve).unwrap_or(0.0);
+            let from_reserve = shortfall.min(reserve).max(0.0);
+            // 维持代谢实耗必须计为耗散（其余部分才允许转储备）。
+            let respired = from_food + from_reserve;
+            ledger.energy.record_dissipation(respired);
+            stats.respired_energy += respired;
 
-            let starved = oxidised + from_reserve + 1e-15 < demand;
+            let starved = from_reserve + 1e-15 < shortfall;
+            let surplus = (available_energy - from_food).max(0.0);
             if let Some(organism) = population.get_mut(id) {
                 organism.energy_reserve -= from_reserve;
+                // 余量补储备，溢出部分化为热真实耗散。
+                let overflow = organism
+                    .add_energy_reserve(surplus, params.reserve.max_fraction_of_maintenance);
+                ledger.energy.record_dissipation(overflow);
                 if starved {
                     organism.health = (organism.health
                         - params.mortality.starvation_health_loss_per_tick)

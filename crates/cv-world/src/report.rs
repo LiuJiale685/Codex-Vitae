@@ -150,6 +150,11 @@ pub struct EcologyReportInputs {
     pub ticks_per_second: f64,
     pub p50_tick_ms: f64,
     pub p95_tick_ms: f64,
+    /// 是否逐 Tick 采样。
+    ///
+    /// 未开启 `--perf` 时 p50/p95 恒为 0，若不加区分，
+    /// PERF-001 会因「0 ≤ 16.7」被误判为通过。这是假通过，必须显式区分。
+    pub perf_sampled: bool,
 }
 
 impl Default for EcologyReportInputs {
@@ -163,6 +168,7 @@ impl Default for EcologyReportInputs {
             ticks_per_second: 0.0,
             p50_tick_ms: 0.0,
             p95_tick_ms: 0.0,
+            perf_sampled: false,
         }
     }
 }
@@ -263,6 +269,8 @@ pub struct ArchiveReport {
     pub parent_child_edges: u64,
     pub unresolved_parents: u64,
     pub max_generation_observed: u32,
+    /// 死亡原因分解，顺序固定为 饥饿 / 寿终 / 质量过低 / 外部。
+    pub deaths_by_cause: [u64; 4],
     pub state_hash: String,
 }
 
@@ -474,7 +482,7 @@ impl WorldReport {
                 entries: stats.entries,
                 buckets: stats.buckets,
                 max_bucket_occupancy: stats.max_bucket_occupancy,
-                note: "Stage 0 仅包含显式登记的观察探针，不含模拟生命".to_string(),
+                note: "Stage 1 起索引登记全部活体个体与观察探针".to_string(),
             },
             rng: RngReport {
                 streams: rng_streams,
@@ -564,28 +572,28 @@ fn capability_status() -> Vec<CapabilityStatus> {
         ),
         (
             "plant_growth",
-            "not_implemented",
-            "Stage 1 范围，本阶段未实现",
+            "implemented",
+            "生产者按光/水/养分限制固碳并分配到储备、结构与根区；叶片-根分配随环境调制",
         ),
         (
             "animal_feeding",
-            "not_implemented",
-            "Stage 1 范围，本阶段未实现",
+            "implemented",
+            "消费者按维持代谢定标需求，空间最近邻寻猎，受猎物体重比例上限与可存活质量下限约束",
         ),
         (
             "energy_metabolism",
-            "not_implemented",
-            "Stage 1 范围，本阶段未实现",
+            "implemented",
+            "异速维持代谢、呼吸耗散、储备-生长分配、饥饿掉健康、质量损失判死",
         ),
         (
             "cnp_cycle",
-            "not_implemented",
-            "Stage 1 范围，本阶段未实现（仅预留 LedgerEngine 边界）",
+            "implemented",
+            "C/N/P 三元素双账本（生物量 + 环境池），每次转移同时记账，相对残差门禁 ≤ 1e-6",
         ),
         (
             "birth_death_reproduction",
-            "not_implemented",
-            "Stage 1 范围，本阶段未实现",
+            "implemented",
+            "无性/有性两条路径、亲代投资、后代继承与变异、容量上限、死因分类、谱系档案",
         ),
         (
             "speciation",
@@ -642,7 +650,7 @@ fn open_issues() -> Vec<String> {
     vec![
         "CAL-002 模拟年长度未校准：报告与日历中 elapsed_sim_years 为 null，不得据此推导纪元时长。"
             .to_string(),
-        "GEN-007/008 温度性状与温度单位未校准：Stage 0 只保存 None，不设伪默认值。".to_string(),
+            "GEN-007/008 温度性状与温度单位未校准：Stage 1 只保存 None，不设伪默认值。".to_string(),
         "GEN-010/011 突变率未校准：mutation_profile 为 None 且 enabled=false。".to_string(),
         "地形算法为 Stage 0 简化版（无侵蚀/板块运动），不得据其结论文本化地质真实性。"
             .to_string(),

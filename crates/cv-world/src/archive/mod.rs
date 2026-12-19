@@ -431,6 +431,11 @@ impl Archive {
         self.deaths.len()
     }
 
+    /// 全部死亡档案，按个体 ID 升序。
+    pub fn death_records(&self) -> impl Iterator<Item = &DeathRecord> {
+        self.deaths.values()
+    }
+
     pub fn edge_count(&self) -> usize {
         self.edges.len()
     }
