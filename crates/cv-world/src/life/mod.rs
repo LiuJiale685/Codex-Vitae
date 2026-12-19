@@ -367,7 +367,7 @@ impl OrganismState {
 }
 
 /// 个体。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Organism {
     pub id: OrganismId,
     /// 谱系标识：与 `id` 相同者视为新谱系根。
@@ -602,7 +602,7 @@ pub struct ProcessContext<'a> {
 }
 
 /// 活体个体集合（按 ID 升序，遍历顺序确定）。
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Population {
     organisms: std::collections::BTreeMap<u64, Organism>,
 }

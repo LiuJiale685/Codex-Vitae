@@ -13,6 +13,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use cv_core::hash::StableHasher;
 use cv_core::{
     AllometryCoefficients, GenomeV0, LifeHistoryParams, OrganismId, OrganismIdAllocator,
@@ -25,7 +27,7 @@ use crate::life::{EcologyParams, Organism, Population, Stoichiometry};
 use crate::spatial::SpatialHash;
 
 /// 繁殖路径。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ReproductionMode {
     /// 无性繁殖：单亲，后代基因组为亲代 + 突变。
     Asexual,
@@ -85,7 +87,7 @@ impl FailureReason {
 }
 
 /// 繁殖参数。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReproductionParams {
     /// 触发繁殖所需的最低健康度。
     pub min_health: f64,
@@ -156,7 +158,7 @@ pub struct ReproductionFunnel {
 }
 
 /// 一次成功繁殖的出生记录。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BirthRecord {
     pub tick: u64,
     pub child_id: OrganismId,

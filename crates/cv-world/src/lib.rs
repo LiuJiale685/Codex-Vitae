@@ -7,6 +7,7 @@
 
 pub mod archive;
 pub mod env;
+pub mod event;
 pub mod geo;
 pub mod ledger;
 pub mod life;

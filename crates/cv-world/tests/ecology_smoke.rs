@@ -93,3 +93,111 @@ fn archive_state_hash_is_reproducible() {
     assert_eq!(a.archive().state_hash(), b.archive().state_hash());
     assert_eq!(a.full_state_hash(), b.full_state_hash());
 }
+
+#[test]
+fn events_track_births_and_deaths() {
+    let mut world = seeded_world(20240101, 120);
+    for _ in 0..300 {
+        world.tick_once();
+    }
+    let log = world.events();
+    // 出生事件数必须与档案出生数（去掉创始个体）一致。
+    let founders = 120u64;
+    let births = log.count_of(cv_world::event::EventKind::Birth);
+    assert_eq!(births + founders, world.archive().birth_count() as u64);
+    // 死亡事件数必须与死亡档案一致（每死必有一条事件）。
+    assert_eq!(
+        log.count_of(cv_world::event::EventKind::Death),
+        world.archive().death_count() as u64
+    );
+    // 正常运行不应出现账本违规或负池事件。
+    assert_eq!(log.count_of(cv_world::event::EventKind::LedgerViolation), 0);
+    assert_eq!(log.count_of(cv_world::event::EventKind::NegativePool), 0);
+    // 每条事件都必须有观测事实，事实与假设不得混放。
+    for r in log.records() {
+        assert!(!r.observed.is_empty(), "事件 #{} 缺观测事实", r.event_id);
+    }
+}
+
+#[test]
+fn event_sequence_is_reproducible() {
+    let mut a = seeded_world(4242, 150);
+    let mut b = seeded_world(4242, 150);
+    for _ in 0..80 {
+        a.tick_once();
+        b.tick_once();
+    }
+    assert_eq!(a.events().sequence_hash(), b.events().sequence_hash());
+    assert_eq!(a.events().total_recorded(), b.events().total_recorded());
+    assert_eq!(a.full_state_hash(), b.full_state_hash());
+
+    // 不同种子必须产生不同事件序列。
+    let mut c = seeded_world(4243, 150);
+    for _ in 0..80 {
+        c.tick_once();
+    }
+    assert_ne!(a.events().sequence_hash(), c.events().sequence_hash());
+}
+
+#[test]
+fn snapshot_roundtrip_preserves_ecology_state() {
+    let mut world = seeded_world(31337, 150);
+    for _ in 0..40 {
+        world.tick_once();
+    }
+    let before = world.full_state_hash();
+
+    let path = std::env::temp_dir()
+        .join("codex-vitae-tests")
+        .join("ecology-roundtrip.cvsnap");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    cv_world::snapshot::save_snapshot(&world, &path).expect("保存快照失败");
+    let (restored, _) = cv_world::snapshot::load_snapshot(&path).expect("加载快照失败");
+
+    assert_eq!(restored.full_state_hash(), before, "快照往返后状态不一致");
+    assert_eq!(restored.organisms().len(), world.organisms().len());
+    assert_eq!(
+        restored.environment().pools_hash(),
+        world.environment().pools_hash()
+    );
+    assert_eq!(restored.archive().state_hash(), world.archive().state_hash());
+    assert_eq!(restored.events().state_hash(), world.events().state_hash());
+    assert_eq!(
+        restored.events().total_recorded(),
+        world.events().total_recorded(),
+        "有界缓冲截断后累计计数仍须保留"
+    );
+}
+
+#[test]
+fn resume_from_snapshot_matches_uninterrupted() {
+    let mut continuous = seeded_world(9001, 200);
+    for _ in 0..300 {
+        continuous.tick_once();
+    }
+
+    let mut interrupted = seeded_world(9001, 200);
+    for _ in 0..120 {
+        interrupted.tick_once();
+    }
+    let path = std::env::temp_dir()
+        .join("codex-vitae-tests")
+        .join("ecology-resume.cvsnap");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    cv_world::snapshot::save_snapshot(&interrupted, &path).expect("保存快照失败");
+    let (mut resumed, _) = cv_world::snapshot::load_snapshot(&path).expect("加载快照失败");
+    for _ in 0..180 {
+        resumed.tick_once();
+    }
+
+    assert_eq!(resumed.tick(), continuous.tick());
+    assert_eq!(
+        resumed.full_state_hash(),
+        continuous.full_state_hash(),
+        "恢复续跑与连续运行不一致"
+    );
+    assert_eq!(
+        resumed.events().sequence_hash(),
+        continuous.events().sequence_hash()
+    );
+}

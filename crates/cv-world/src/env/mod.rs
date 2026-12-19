@@ -165,7 +165,7 @@ impl InitialPools {
 /// 环境场：静态派生量 + 全部逐格资源池。
 ///
 /// 不包含生物体；生物体的记账在 `crate::life`。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvironmentField {
     width: u32,
     height: u32,

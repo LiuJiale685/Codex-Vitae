@@ -20,6 +20,7 @@ use cv_core::{
 
 use crate::archive::{Archive, DeathCauseCategory, OriginType};
 use crate::env::{EnvironmentField, EnvironmentFieldParams, InitialPools};
+use crate::event::{EventKind, EventLog, Fact};
 use crate::geo::{self, Geography, TerrainType};
 use crate::ledger::{ElementTotals, Ledger, LedgerBalance};
 use crate::life::{
@@ -83,6 +84,8 @@ pub struct World {
     recent_births: Vec<BirthRecord>,
     /// 个体档案与谱系 DAG。
     archive: Archive,
+    /// 事件日志（有界，累计计数单独维护）。
+    events: EventLog,
     /// 每个 Tick 结算的账本快照，用于实时监测与验收。
     last_balance: Option<LedgerBalance>,
     /// 最近一次账本相对残差超阈值的 Tick（应为空）。
@@ -185,6 +188,7 @@ impl World {
             last_reproduction: None,
             recent_births: Vec::new(),
             archive: Archive::new(),
+            events: EventLog::default(),
             last_balance: None,
             ledger_violations: Vec::new(),
             rollup_chain: INITIAL_ROLLUP,
@@ -245,6 +249,7 @@ impl World {
             last_reproduction: None,
             recent_births: Vec::new(),
             archive: Archive::new(),
+            events: EventLog::default(),
             last_balance: None,
             ledger_violations: Vec::new(),
             rollup_chain: INITIAL_ROLLUP,
@@ -349,6 +354,11 @@ impl World {
     /// 个体档案与谱系（只读）。
     pub fn archive(&self) -> &Archive {
         &self.archive
+    }
+
+    /// 事件日志（只读）。
+    pub fn events(&self) -> &EventLog {
+        &self.events
     }
 
     /// 账本相对残差曾超阈值的 Tick 列表（应为空）。
@@ -661,6 +671,29 @@ impl World {
             self.archive
                 .record_birth(b.child_id, b.tick, b.x, b.y, &parents, None)
                 .unwrap_or_else(|e| panic!("出生档案写入失败: {e}"));
+            let cell = self.cell_at_world(b.x, b.y);
+            let mut refs = vec![b.child_id];
+            refs.extend(parents.iter().copied());
+            self.events.push(
+                b.tick,
+                EventKind::Birth,
+                cell,
+                refs,
+                vec![
+                    Fact::entity("child", b.child_id),
+                    Fact::category(
+                        "mode",
+                        match b.mode {
+                            reproduction::ReproductionMode::Asexual => "asexual",
+                            reproduction::ReproductionMode::Sexual => "sexual",
+                        },
+                    ),
+                    Fact::count("parent_count", parents.len() as u64),
+                ],
+                // 关联因素：本 Tick 的繁殖漏斗计数，属同期统计，不构成因果。
+                vec![Fact::count("offspring_this_tick", repro_stats.offspring_count)],
+                Vec::new(),
+            );
         }
         if self.recent_births.len() + births.len() > MAX_RECENT_BIRTHS {
             let overflow = self.recent_births.len() + births.len() - MAX_RECENT_BIRTHS;
@@ -686,6 +719,23 @@ impl World {
             self.archive
                 .record_death_idempotent(e.organism_id, e.tick, e.x, e.y, cause)
                 .unwrap_or_else(|err| panic!("死亡档案写入失败: {err}"));
+            let cell = self.cell_at_world(e.x, e.y);
+            self.events.push(
+                e.tick,
+                EventKind::Death,
+                cell,
+                vec![e.organism_id],
+                vec![
+                    Fact::entity("organism", e.organism_id),
+                    Fact::category("cause", cause.as_str()),
+                ],
+                // 关联因素：本 Tick 死亡总数，同期统计而非因果。
+                vec![Fact::count("deaths_this_tick", mortality_stats.died as u64)],
+                Vec::new(),
+            );
+            // 死亡个体必须立刻移出空间索引，否则索引会持续保留尸体，
+            // 后续邻域查询（配偶搜索、捕食）会命中死个体。
+            self.spatial.remove(e.organism_id);
         }
         changes += mortality_stats.died as u32;
         changes
@@ -700,6 +750,19 @@ impl World {
 
         let balance = self.ledger.settle(1e-12);
         if balance.negative_pool_events > 0 {
+            // 先留档再中止：即使进程随后 panic，事件日志也能说明发生过什么。
+            self.events.push(
+                self.tick,
+                EventKind::NegativePool,
+                None,
+                Vec::new(),
+                vec![Fact::count(
+                    "negative_pool_events",
+                    balance.negative_pool_events,
+                )],
+                Vec::new(),
+                Vec::new(),
+            );
             return Err(format!(
                 "Tick {} 出现 {} 次负资源池（LEDGER-006）",
                 self.tick, balance.negative_pool_events
@@ -707,6 +770,20 @@ impl World {
         }
         if !balance.passes(1e-6) {
             self.ledger_violations.push(self.tick);
+            self.events.push(
+                self.tick,
+                EventKind::LedgerViolation,
+                None,
+                Vec::new(),
+                balance
+                    .relative_residuals()
+                    .iter()
+                    .filter(|(_, r)| *r > 1e-6)
+                    .map(|(name, r)| Fact::mass(*name, *r))
+                    .collect(),
+                Vec::new(),
+                Vec::new(),
+            );
         }
         self.last_balance = Some(balance);
         Ok(())
@@ -784,6 +861,7 @@ impl World {
         h.write_f64(totals.p);
         h.write_f64(self.total_energy());
         h.write_u64(self.archive.state_hash());
+        h.write_u64(self.events.state_hash());
 
         h.finish()
     }
@@ -835,6 +913,43 @@ impl World {
 
     pub(crate) fn probes_map(&self) -> &BTreeMap<u64, ProbeEntity> {
         &self.probes
+    }
+
+    /// 覆盖 Stage 1 生态运行态（仅快照恢复使用）。
+    ///
+    /// 必须在 `restore_parts` 之后调用：`restore_parts` 会清空 `recent_ticks`，
+    /// 而这个函数只负责环境、账本、种群、档案与事件。
+    pub(crate) fn restore_stage1(
+        &mut self,
+        state: crate::snapshot::Stage1State,
+    ) -> Result<(), String> {
+        self.environment = state.environment;
+        self.ecology = state.ecology;
+        self.allometry = state.allometry;
+        self.reproduction = state.reproduction;
+        self.ledger = state.ledger;
+        self.organisms = state.organisms;
+        self.archive = state.archive;
+        self.events = state.events;
+        self.events.rebuild_indexes();
+        self.recent_births = state.recent_births;
+        self.ledger_violations = state.ledger_violations;
+        self.last_reproduction = None;
+        self.last_balance = None;
+
+        // 环境场必须与世界尺寸一致，否则后续逐格查询会越界。
+        if self.environment.width() != self.config.map_width
+            || self.environment.height() != self.config.map_height
+        {
+            return Err(format!(
+                "快照环境场尺寸 {}x{} 与配置 {}x{} 不一致",
+                self.environment.width(),
+                self.environment.height(),
+                self.config.map_width,
+                self.config.map_height
+            ));
+        }
+        Ok(())
     }
 }
 

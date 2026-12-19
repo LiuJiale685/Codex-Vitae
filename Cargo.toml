@@ -16,4 +16,7 @@ license = "UNLICENSED"
 cv-core = { path = "crates/cv-core" }
 cv-world = { path = "crates/cv-world" }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+# `float_roundtrip` 让 f64 解析使用正确舍入算法。
+# 快照的 Stage 1 段用 JSON 承载含 `f64` 的生态状态，默认解析器在少数值上
+# 会差 1 ULP，导致「保存-加载」后环境场与个体状态不再逐位相等。
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

@@ -247,7 +247,7 @@ impl FamilyStatus {
 ///
 /// 内部维护三张索引：出生、死亡、父子双向邻接。所有写入都做环检测，
 /// 因此 `ParentChildEdge` 集合恒为 DAG。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Archive {
     births: BTreeMap<OrganismId, BirthRecord>,
     deaths: BTreeMap<OrganismId, DeathRecord>,

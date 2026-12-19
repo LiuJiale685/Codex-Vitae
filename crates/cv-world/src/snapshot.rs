@@ -23,16 +23,20 @@ use std::path::Path;
 use cv_core::binary::{BinaryError, BinaryReader, BinaryWriter};
 use cv_core::hash::StableHasher;
 use cv_core::{
-    GenomeModules, GenomeV0, InitialWorldParams, MutationProfile, OrganismId, OrganismIdAllocator,
-    RngRegistry, SimulationProfile, TimeProfile, UnitProfile, WorldBounds, WorldConfig,
-    WorldGenerationConfig, WorldGenerationStyle,
+    AllometryCoefficients, GenomeModules, GenomeV0, InitialWorldParams, MutationProfile, OrganismId,
+    OrganismIdAllocator, RngRegistry, SimulationProfile, TimeProfile, UnitProfile, WorldBounds,
+    WorldConfig, WorldGenerationConfig, WorldGenerationStyle,
 };
 
 use crate::geo::{FlowDir, Geography, LakeRecord, TerrainType, WatershedRecord};
 use crate::world::{ProbeEntity, World};
 
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"CVITSNAP";
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 1;
+/// 快照格式版本。
+///
+/// v1 → v2：补齐 Stage 1 的运行态（环境场、账本、参数、活体种群、档案、事件日志）。
+/// 旧 v1 档不含生态状态，加载会得到空种群，因此**拒绝**而不是静默降级。
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
 
 /// 快照元信息（不写回世界，用于报告与校验）。
 #[derive(Debug, Clone, PartialEq)]
@@ -83,6 +87,9 @@ pub fn snapshot_to_bytes(world: &World) -> Vec<u8> {
         w.u64(probe.spawned_at_tick);
         write_genome(&mut w, &probe.genome);
     }
+
+    // --- Stage 1 生态运行态（v2 新增）---
+    write_stage1_state(&mut w, world);
 
     let payload = w.into_vec();
 
@@ -184,6 +191,8 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
         );
     }
 
+    let stage1 = read_stage1_state(&mut p)?;
+
     if p.remaining() != 0 {
         return Err(format!("快照 payload 末尾有 {} 字节未消费", p.remaining()));
     }
@@ -192,8 +201,8 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
     // 因此改为直接组装，避免“生成算法变更导致旧档不可读”。
     let mut world = World::from_snapshot_parts(config, geography)?;
     world.restore_parts(tick, ticks_executed, rollup_chain, rng, allocator, probes);
+    world.restore_stage1(stage1)?;
     world.rebuild_caches()?;
-
     let meta = SnapshotMeta {
         format_version,
         schema_version,
@@ -549,6 +558,50 @@ fn read_geography(r: &mut BinaryReader<'_>) -> Result<Geography, String> {
         watersheds,
         generation_hash,
     })
+}
+
+// ----- Stage 1 生态状态 -----
+
+/// Stage 1 运行态的可序列化快照单元。
+///
+/// 用 JSON 承载是刻意选择：这些结构含 `Vec<f64>`、`BTreeMap` 与嵌套枚举，
+/// 手写二进制需要维护十几份对称的读写函数，容易漏字段。`serde_json` 对
+/// `f64` 使用 ryu 最短往返表示，`f64 -> str -> f64` 位精确，满足
+/// 「恢复后逐位一致」的要求（由 `resume_matches_uninterrupted` 测试守护）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Stage1State {
+    pub(crate) environment: crate::env::EnvironmentField,
+    pub(crate) ecology: crate::life::EcologyParams,
+    pub(crate) allometry: AllometryCoefficients,
+    pub(crate) reproduction: crate::reproduction::ReproductionParams,
+    pub(crate) ledger: crate::ledger::Ledger,
+    pub(crate) organisms: crate::life::Population,
+    pub(crate) archive: crate::archive::Archive,
+    pub(crate) events: crate::event::EventLog,
+    pub(crate) recent_births: Vec<crate::reproduction::BirthRecord>,
+    pub(crate) ledger_violations: Vec<u64>,
+}
+
+fn write_stage1_state(w: &mut BinaryWriter, world: &World) {
+    let state = Stage1State {
+        environment: world.environment().clone(),
+        ecology: world.ecology_params().clone(),
+        allometry: world.allometry().clone(),
+        reproduction: world.reproduction_params().clone(),
+        ledger: world.ledger().clone(),
+        organisms: world.organisms().clone(),
+        archive: world.archive().clone(),
+        events: world.events().clone(),
+        recent_births: world.recent_births().to_vec(),
+        ledger_violations: world.ledger_violations().to_vec(),
+    };
+    let json = serde_json::to_string(&state).expect("Stage 1 状态必须可序列化");
+    w.str(&json);
+}
+
+fn read_stage1_state(r: &mut BinaryReader<'_>) -> Result<Stage1State, String> {
+    let json = r.str().map_err(stringify_err)?;
+    serde_json::from_str(&json).map_err(|e| format!("Stage 1 状态解析失败: {e}"))
 }
 
 // ----- Genome -----
