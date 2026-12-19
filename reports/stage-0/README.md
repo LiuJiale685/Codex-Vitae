@@ -1,5 +1,17 @@
 # Stage 0 验收报告：可复现世界与内核底座
 
+> **历史证据（Stage 0 归档）**
+>
+> 本报告与 `artifacts/` 记录的是 Stage 0 提交（`854d06d`）时的实测结果：
+> `sim_version = 0.1.0-stage0`、`schema_version = 1`、快照格式 v1。
+> 当前构建已是 Stage 1（`0.2.0-stage1 / schema 2 / 快照格式 v2`）：
+>
+> - v1 快照会被**明确拒绝**（ADR-0018），`artifacts/world-12345-t5000.cvsnap` 不可加载；
+> - `config/stage0_baseline.json` 因版本过期不可用于 `--config`（ADR-0019）；
+> - 本报告中的完整状态哈希、性能与快照尺寸**不再可复现**，非当前构建的基准。
+>
+> 本目录只用于追溯「Stage 0 当时是否达标」，不作为当前构建的输入或证据。
+
 - 版本：`sim_version = 0.1.0-stage0`，`schema_version = 1`，`generation_version = 1`
 - 平台：Windows（`stable-x86_64-pc-windows-gnu`，Rust 1.100.1）
 - 报告生成日期：2026-12-18
@@ -241,5 +253,5 @@ $exe = "D:\cargo-target\CodexVitae\release\codex-vitae.exe"
 | RNG 6 子流 | 就绪 | Environment / LifeMutation / Reproduction / Disaster / Experiment 接口已建、零抽样 |
 | ID + 亲子预留 | 就绪 | `OrganismId` 为 `Copy+Ord+Hash`；分支隔离可承载实验分支 |
 | 空间索引 | 就绪 | 5,000 实体实测 46,759 Tick/s；接口不随内部结构变化 |
-| 快照扩展 | 就绪 | `schema_version` 分离；新增字段需递增并在 ADR 记录 |
+| 快照扩展 | 就绪 | `schema_version` 分离；新增字段需递增并在 ADR 记录（Stage 1 已按此执行，见 ADR-0018/0019） |
 | 能量/资源/Genome | 未就绪 | 按任务书禁止提前开发，仅有 schema 占位 |

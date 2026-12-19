@@ -700,3 +700,23 @@ fn read_genome(r: &mut BinaryReader<'_>) -> Result<GenomeV0, String> {
         },
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v1 快照必须被明确拒绝，而不是静默降级为空生态世界（ADR-0018）。
+    #[test]
+    fn rejects_v1_snapshot_explicitly() {
+        let mut out = BinaryWriter::with_capacity(64);
+        out.raw_bytes(SNAPSHOT_MAGIC);
+        out.u32(1); // 旧容器格式版本
+        out.u32(1); // 旧 schema 版本
+        out.str("0.1.0-stage0");
+        out.u32(0); // payload_len
+        out.u64(0); // checksum
+
+        let err = snapshot_from_bytes(&out.into_vec()).unwrap_err();
+        assert!(err.contains("不支持的快照格式版本 1"), "实际错误: {err}");
+    }
+}

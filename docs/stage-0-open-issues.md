@@ -1,5 +1,13 @@
 # Stage 0 问题清单与已知限制
 
+> **历史证据（Stage 0 归档）**
+>
+> 本清单记录 Stage 0 当时的文档冲突、工程默认值与未完成项。ISSUE-001~007 的
+> 产品语义仍然有效，但文中引用的 `config/stage0_baseline.json` 与
+> `reports/stage-0/artifacts/*` 均为 Stage 0 历史产物：当前构建（Stage 1）
+> 按版本校验拒绝该基线，并明确拒绝 v1 快照（ADR-0018、ADR-0019）。
+> 需要当前参数与数据时，以 `config/stage1_baseline.*` 和 Stage 1 报告为准。
+
 本清单记录：文档冲突/遗漏、不合理参数、以及 Stage 0 明确的未完成项。
 **不擅自改变产品基线**——下列条目只记录，不修改 `doc/` 中的任何需求文本。
 

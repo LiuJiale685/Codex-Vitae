@@ -15,6 +15,10 @@ Stage 0 的尺度常量与地理参数继续沿用 [`stage0_baseline.md`](stage0
 | `schema_version` | 2 | 快照 schema 升级（新增环境场/个体/档案/事件/账本/分支） |
 | `generation_version` | 1 | 地理生成算法未变 |
 
+版本号以 `cv-core::version` 的编译期常量为唯一事实源（ADR-0019）。本表与
+`stage1_baseline.json` 中的版本字段是**断言**：加载时会逐项校验，不一致直接报错，
+不允许用配置覆盖版本。
+
 ## 1. 基因组参数（GEN-001 – GEN-011）
 
 ### 1.1 已由文档给出默认值

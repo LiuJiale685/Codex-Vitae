@@ -1,5 +1,13 @@
 # Codex Vitae — Stage 0 基线参数（集中管理，禁止散落硬编码）
 
+> **历史证据（Stage 0 归档）**
+>
+> 本文件与 `stage0_baseline.json` 对应 `sim_version = 0.1.0-stage0`、
+> `schema_version = 1`。当前构建（Stage 1，`0.2.0-stage1 / schema 2`）会按
+> 版本校验拒绝该 JSON（ADR-0019），v1 快照也会被明确拒绝（ADR-0018）。
+> 当前参数请使用 [`stage1_baseline.md`](stage1_baseline.md) 与
+> [`stage1_baseline.json`](stage1_baseline.json)；本文件只用于追溯 Stage 0 基线。
+
 本文件是「参数集中管理」的唯一权威来源。代码中的默认值必须与本表一致；
 任何偏离都必须先改本文件，再改代码，并在 `docs/adr/` 记录决策。
 

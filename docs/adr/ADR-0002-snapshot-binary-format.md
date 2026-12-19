@@ -49,4 +49,6 @@ payload 内容按固定顺序：WorldConfig → Tick → RNG 子流状态 → ID
 ## 后果
 
 - 新增字段必须同时递增 `SCHEMA_VERSION`，并保留旧版本读取分支（或在 ADR 中声明不兼容）。
+  v1 → v2 的不兼容已由 [ADR-0018](ADR-0018-snapshot-v2-incompatible-and-stage0-historical.md)
+  显式声明，因此未保留 v1 读取分支。
 - 每次改 payload 顺序都会破坏旧档，属于有意的显式成本。

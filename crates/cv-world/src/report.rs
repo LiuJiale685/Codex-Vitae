@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use cv_core::version::{GENOME_VERSION, GENERATION_VERSION, SCHEMA_VERSION, SIM_VERSION};
+use cv_core::version::GENOME_VERSION;
 use cv_core::{CalendarProfile, WorldConfig};
 
 use crate::geo::metrics::{GeoCheck, TerrainMetrics};
@@ -433,9 +433,11 @@ impl WorldReport {
         Self {
             report_version: 1,
             generated_by: "cv-headless".to_string(),
-            sim_version: SIM_VERSION.to_string(),
-            schema_version: SCHEMA_VERSION,
-            generation_version: GENERATION_VERSION,
+            // 版本一律取世界配置：配置来自编译期常量或经过校验的基线，
+            // 报告中再写常量会形成第二事实源（ADR-0019）。
+            sim_version: cfg.sim_version.clone(),
+            schema_version: cfg.schema_version,
+            generation_version: cfg.generation.generation_version,
             genome_version: GENOME_VERSION,
             world_id: cfg.world_id.clone(),
             seed: cfg.seed,

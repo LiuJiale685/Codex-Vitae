@@ -13,7 +13,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use cv_core::{AllometryCoefficients, WorldConfig, WorldGenerationConfig, WorldGenerationStyle};
+use cv_core::{
+    AllometryCoefficients, WorldConfig, WorldGenerationConfig, WorldGenerationStyle,
+    GENERATION_VERSION, SCHEMA_VERSION, SIM_VERSION,
+};
 use cv_world::env::{EnvironmentFieldParams, MoistureTable, SafetyNetParams};
 use cv_world::life::{
     ConsumerParams, DecomposerParams, EnergyDensity, EcologyParams, MortalityParams, ProducerParams,
@@ -73,6 +76,31 @@ impl Stage1Baseline {
             "根节点",
         )?;
 
+        // --- 版本：基线只能复述编译期常量，不允许形成第二事实源 ---
+        // 常量定义在 cv-core::version（ADR-0019）。旧 Stage 0 基线因版本过期
+        // 会在此被拒绝；这是有意为之，Stage 0 产物只作历史证据（ADR-0018）。
+        let declared_sim_version = str_of(root, &["sim_version"])?;
+        if declared_sim_version != SIM_VERSION {
+            return Err(format!(
+                "基线 sim_version = `{declared_sim_version}`，当前构建为 `{SIM_VERSION}`；\
+                 该基线已过期（Stage 0 产物仅作历史证据，见 ADR-0018）"
+            ));
+        }
+        let declared_schema_version = u32_of(root, &["schema_version"])?;
+        if declared_schema_version != SCHEMA_VERSION {
+            return Err(format!(
+                "基线 schema_version = {declared_schema_version}，当前构建为 {SCHEMA_VERSION}；\
+                 该基线已过期（Stage 0 产物仅作历史证据，见 ADR-0018）"
+            ));
+        }
+        let declared_generation_version = u32_of(root, &["generation_version"])?;
+        if declared_generation_version != GENERATION_VERSION {
+            return Err(format!(
+                "基线 generation_version = {declared_generation_version}，\
+                 当前构建为 {GENERATION_VERSION}"
+            ));
+        }
+
         // --- world / generation ---
         let seed = u64_of(root, &["world", "seed"])?;
         let map_width = u32_of(root, &["world", "map_width"])?;
@@ -91,6 +119,10 @@ impl Stage1Baseline {
         generation.noise_octaves = u32_of(root, &["generation", "noise_octaves"])?;
 
         let mut world = WorldConfig::with_generation(seed, generation);
+        // 版本写回世界配置：报告与快照都只读这一处（值与常量相同，已在上方校验）。
+        world.sim_version = declared_sim_version.to_string();
+        world.schema_version = declared_schema_version;
+        world.generation.generation_version = declared_generation_version;
         world.map_width = map_width;
         world.map_height = map_height;
         world.unit_profile.sbl_per_cell = sbl_per_cell;
@@ -386,6 +418,27 @@ mod tests {
         assert!((b.ecology.stoichiometry.n_per_c - 0.15).abs() < 1e-12);
         assert!((b.allometry.mass_exponent - 2.5).abs() < 1e-12);
         assert!(b.reproduction.mutation_enabled);
+        // 版本只有编译期常量一个事实源，基线必须复述同一值（ADR-0019）。
+        assert_eq!(b.world.sim_version, SIM_VERSION);
+        assert_eq!(b.world.schema_version, SCHEMA_VERSION);
+        assert_eq!(b.world.generation.generation_version, GENERATION_VERSION);
+    }
+
+    #[test]
+    fn rejects_stale_version_declaration() {
+        let broken = BASELINE.replace(
+            "\"sim_version\": \"0.2.0-stage1\"",
+            "\"sim_version\": \"0.1.0-stage0\"",
+        );
+        let err = Stage1Baseline::from_json(&broken).unwrap_err();
+        assert!(err.contains("sim_version"), "实际错误: {err}");
+    }
+
+    #[test]
+    fn stage0_baseline_is_rejected_as_historical_evidence() {
+        let stage0 = include_str!("../../../config/stage0_baseline.json");
+        let err = Stage1Baseline::from_json(stage0).unwrap_err();
+        assert!(err.contains("历史证据"), "实际错误: {err}");
     }
 
     #[test]
