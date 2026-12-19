@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use cv_core::hash::StableHasher;
 use cv_core::{
-    AllometryCoefficients, GenomeV0, LifeHistoryParams, OrganismId, OrganismIdAllocator,
-    RngStreamId, RngStream, TimeProfile,
+    AllometryCoefficients, GenomeV0, MutationClamp, OrganismId, OrganismIdAllocator, RngStreamId,
+    RngStream, TimeProfile,
 };
 
 use crate::env::EnvironmentField;
@@ -101,10 +101,23 @@ pub struct ReproductionParams {
     pub mate_search_radius_sbl: f64,
     /// 每个后代的初始能量储备，单位是「其维持代谢的倍数」。
     pub offspring_reserve_fraction_of_maintenance: f64,
+    /// 单后代出生质量占成体目标质量的上限（`config/stage1_baseline.md` §6）。
+    ///
+    /// 实际出生质量取 `min(亲代投资可支撑的质量, 本上限 × 成体目标质量)`：
+    /// 亲代投资（GEN-009）是碳预算的权威来源，本参数只做上限约束。
+    #[serde(default = "default_offspring_mass_fraction")]
+    pub offspring_mass_fraction: f64,
+    /// 连续性状的突变钳制区间（§1.3）。
+    #[serde(default)]
+    pub mutation_clamp: MutationClamp,
     /// 后代落点相对亲代的散布半径，单位 SBL。
     pub offspring_dispersal_radius_sbl: f64,
     /// 突变开关（与 `MutationProfile::enabled` 取与）。
     pub mutation_enabled: bool,
+}
+
+fn default_offspring_mass_fraction() -> f64 {
+    0.35
 }
 
 impl Default for ReproductionParams {
@@ -114,6 +127,8 @@ impl Default for ReproductionParams {
             min_reserve_fraction_of_maintenance: 4.0,
             mate_search_radius_sbl: 50.0,
             offspring_reserve_fraction_of_maintenance: 2.0,
+            offspring_mass_fraction: default_offspring_mass_fraction(),
+            mutation_clamp: MutationClamp::default(),
             offspring_dispersal_radius_sbl: 5.0,
             mutation_enabled: true,
         }
@@ -134,6 +149,10 @@ impl ReproductionParams {
         if self.offspring_reserve_fraction_of_maintenance < 0.0 {
             return Err("offspring_reserve_fraction_of_maintenance 不得为负".to_string());
         }
+        if !(self.offspring_mass_fraction > 0.0 && self.offspring_mass_fraction <= 1.0) {
+            return Err("offspring_mass_fraction 必须在 (0, 1]".to_string());
+        }
+        self.mutation_clamp.validate()?;
         if self.offspring_dispersal_radius_sbl < 0.0 {
             return Err("offspring_dispersal_radius_sbl 不得为负".to_string());
         }
@@ -247,12 +266,14 @@ fn standard_normal(rng: &mut RngStream) -> f64 {
 /// 对基因组做一次突变，返回实际发生突变的性状数。
 ///
 /// 规则：每个连续性状独立以 `mutation_rate` 概率偏移
-/// `N(0, sigma × 性状标称尺度)`，随后按 `GenomeV0::validate` 的合法域夹紧。
+/// `N(0, sigma × 性状标称尺度)`，随后按 `MutationClamp` 的区间钳制
+/// （超出区间夹回边界，而不是丢弃突变，保证突变生效可观察）。
 /// 离散模块（营养级、光合、碎屑处理）不参与突变：Stage 1 不建模模块演化。
 pub fn mutate(
     genome: &mut GenomeV0,
     rate: f64,
     sigma: f64,
+    clamp: &MutationClamp,
     rng: &mut RngStream,
 ) -> u32 {
     if rate <= 0.0 || sigma <= 0.0 {
@@ -261,16 +282,16 @@ pub fn mutate(
     let mut applied = 0u32;
     {
         let t = &mut genome.core_traits;
-        // (当前值, 标称尺度, 合法下限, 合法上限)
-        let mut traits: [(&mut f64, f64, f64, f64); 6] = [
-            (&mut t.body_scale, 1.0, 0.1, 10.0),
-            (&mut t.maintenance_rate, 1.0, 0.05, 20.0),
-            (&mut t.activity_power, 1.0, 0.05, 20.0),
-            (&mut t.movement_efficiency, 1.0, 0.05, 20.0),
-            (&mut t.perception_range, 5.0, 0.0, 200.0),
-            (&mut t.water_retention, 0.5, 0.0, 1.0),
+        // (当前值, 标称尺度, 钳制区间)
+        let mut traits: [(&mut f64, f64, [f64; 2]); 6] = [
+            (&mut t.body_scale, 1.0, clamp.body_scale),
+            (&mut t.maintenance_rate, 1.0, clamp.maintenance_rate),
+            (&mut t.activity_power, 1.0, clamp.activity_power),
+            (&mut t.movement_efficiency, 1.0, clamp.movement_efficiency),
+            (&mut t.perception_range, 5.0, clamp.perception_range),
+            (&mut t.water_retention, 0.5, clamp.water_retention),
         ];
-        for (value, scale, lo, hi) in traits.iter_mut() {
+        for (value, scale, [lo, hi]) in traits.iter_mut() {
             if rng.next_f64() < rate {
                 let delta = standard_normal(rng) * sigma * *scale;
                 **value = (**value + delta).clamp(*lo, *hi);
@@ -279,21 +300,24 @@ pub fn mutate(
         }
         if rng.next_f64() < rate {
             let delta = standard_normal(rng) * sigma * 0.2;
-            t.reproductive_investment = (t.reproductive_investment + delta).clamp(0.05, 0.5);
+            let [lo, hi] = clamp.reproductive_investment;
+            t.reproductive_investment = (t.reproductive_investment + delta).clamp(lo, hi);
             applied += 1;
         }
         // 温度性状是 Option：仅当亲代已标定值时才突变，避免把「待校准」变成假数据。
         if let Some(opt) = t.thermal_optimum {
             if rng.next_f64() < rate {
                 let delta = standard_normal(rng) * sigma * 1.0;
-                t.thermal_optimum = Some(opt + delta);
+                let [lo, hi] = clamp.thermal_optimum;
+                t.thermal_optimum = Some((opt + delta).clamp(lo, hi));
                 applied += 1;
             }
         }
         if let Some(tol) = t.thermal_tolerance {
             if rng.next_f64() < rate {
                 let delta = standard_normal(rng) * sigma * 0.35;
-                t.thermal_tolerance = Some((tol + delta).max(1e-3));
+                let [lo, hi] = clamp.thermal_tolerance;
+                t.thermal_tolerance = Some((tol + delta).clamp(lo, hi));
                 applied += 1;
             }
         }
@@ -424,8 +448,15 @@ pub fn process_reproduction(
             .min(slots.min(u32::MAX as u64) as u32);
         let investment_frac = parent_a.genome.core_traits.reproductive_investment;
         let own_c = parent_a.element_c;
-        let total_invested_c = own_c * investment_frac;
-        let per_child_c = total_invested_c / offspring_count as f64;
+        // 亲代投资是碳预算的上限；`offspring_mass_fraction` 再对单后代质量做上限约束。
+        // 实际投资按**实际产出数**分摊（容量上限可能截断本胎后代数），
+        // 否则超出的碳会被扣走却没有对应后代（账本看似闭合但语义错误）。
+        let per_child_c_budget = own_c * investment_frac / offspring_count as f64;
+        let per_child_mass_cap = ecology.stoichiometry.carbon_of_total_mass(
+            parent_a.phenotype.body_mass * params.offspring_mass_fraction,
+        );
+        let per_child_c = per_child_c_budget.min(per_child_mass_cap);
+        let total_invested_c = per_child_c * offspring_count as f64;
 
         // 计算每个后代所需的能量储备。
         let mut produced: Vec<(GenomeV0, f64, f64, f64, f64)> = Vec::new();
@@ -440,7 +471,7 @@ pub fn process_reproduction(
                         let rate = g.mutation_profile.mutation_rate.unwrap_or(0.0);
                         let sigma = g.mutation_profile.mutation_sigma.unwrap_or(0.0);
                         stats.mutations_applied +=
-                            mutate(&mut g, rate, sigma, rng) as u64;
+                            mutate(&mut g, rate, sigma, &params.mutation_clamp, rng) as u64;
                     }
                     g
                 }
@@ -453,7 +484,7 @@ pub fn process_reproduction(
                         let rate = g.mutation_profile.mutation_rate.unwrap_or(0.0);
                         let sigma = g.mutation_profile.mutation_sigma.unwrap_or(0.0);
                         stats.mutations_applied +=
-                            mutate(&mut g, rate, sigma, rng) as u64;
+                            mutate(&mut g, rate, sigma, &params.mutation_clamp, rng) as u64;
                     }
                     g
                 }
@@ -527,7 +558,7 @@ pub fn process_reproduction(
                 mass,
                 genome,
                 phenotype,
-                LifeHistoryParams::default(),
+                parent_a.life_history.clone(),
                 time,
                 stoich,
                 reserve,
@@ -580,7 +611,8 @@ pub const REPRODUCTION_STREAM: RngStreamId = RngStreamId::Reproduction;
 mod tests {
     use super::*;
     use cv_core::{
-        Archetype, GenomeDefaults, RngRegistry, TimeProfile, WorldGenerationConfig, WorldConfig,
+        Archetype, GenomeDefaults, LifeHistoryParams, RngRegistry, TimeProfile,
+        WorldGenerationConfig, WorldConfig,
     };
 
     fn env() -> EnvironmentField {
@@ -789,7 +821,7 @@ mod tests {
             let mut registry = RngRegistry::derive_all(seed);
             let rng = registry.stream_mut(RngStreamId::Reproduction);
             for _ in 0..20 {
-                mutate(&mut g, 0.5, 0.1, rng);
+                mutate(&mut g, 0.5, 0.1, &MutationClamp::default(), rng);
             }
             genome_hash(&g)
         };
@@ -801,14 +833,29 @@ mod tests {
     fn mutation_respects_bounds() {
         let base = GenomeDefaults::default();
         let mut g = Archetype::FastProducer.genome(&base);
+        let clamp = MutationClamp::default();
         let mut registry = RngRegistry::derive_all(7);
         let rng = registry.stream_mut(RngStreamId::Reproduction);
         for _ in 0..200 {
-            mutate(&mut g, 1.0, 5.0, rng);
+            mutate(&mut g, 1.0, 5.0, &clamp, rng);
         }
         g.validate().expect("突变后基因组必须仍然合法");
-        assert!((0.0..=1.0).contains(&g.core_traits.water_retention));
-        assert!((0.05..=0.5).contains(&g.core_traits.reproductive_investment));
+        let t = &g.core_traits;
+        assert!((clamp.body_scale[0]..=clamp.body_scale[1]).contains(&t.body_scale));
+        assert!((clamp.maintenance_rate[0]..=clamp.maintenance_rate[1])
+            .contains(&t.maintenance_rate));
+        assert!((clamp.activity_power[0]..=clamp.activity_power[1]).contains(&t.activity_power));
+        assert!((clamp.movement_efficiency[0]..=clamp.movement_efficiency[1])
+            .contains(&t.movement_efficiency));
+        assert!((clamp.perception_range[0]..=clamp.perception_range[1])
+            .contains(&t.perception_range));
+        assert!((clamp.water_retention[0]..=clamp.water_retention[1]).contains(&t.water_retention));
+        assert!((clamp.reproductive_investment[0]..=clamp.reproductive_investment[1])
+            .contains(&t.reproductive_investment));
+        let opt = t.thermal_optimum.expect("原型已标定温度中心");
+        assert!((clamp.thermal_optimum[0]..=clamp.thermal_optimum[1]).contains(&opt));
+        let tol = t.thermal_tolerance.expect("原型已标定温度耐受");
+        assert!((clamp.thermal_tolerance[0]..=clamp.thermal_tolerance[1]).contains(&tol));
     }
 
     #[test]

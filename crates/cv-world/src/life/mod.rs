@@ -168,17 +168,26 @@ impl ProducerParams {
 /// 消费者摄食参数（`ecology.consumer`）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ConsumerParams {
-    /// 摄入碳中真正被同化为自身组织的比例，其余作为粪便进入碎屑池。
+    /// 摄入碳中真正被同化为自身组织的比例，其余作为消化损失处理。
     pub assimilation_efficiency: f64,
+    /// 消化损失中进入能量储备的份额，其余进入同格碎屑池
+    /// （`config/stage1_baseline.md` §5.5）。
+    #[serde(default = "default_reserve_share_of_digestive_loss")]
+    pub reserve_share_of_digestive_loss: f64,
     /// 单次摄食最多带走猎物碳质量的比例。
     pub max_prey_mass_fraction_per_tick: f64,
     pub min_prey_mass: f64,
+}
+
+fn default_reserve_share_of_digestive_loss() -> f64 {
+    0.5
 }
 
 impl Default for ConsumerParams {
     fn default() -> Self {
         Self {
             assimilation_efficiency: 0.6,
+            reserve_share_of_digestive_loss: default_reserve_share_of_digestive_loss(),
             max_prey_mass_fraction_per_tick: 0.25,
             min_prey_mass: 0.01,
         }
@@ -189,6 +198,9 @@ impl ConsumerParams {
     pub fn validate(&self) -> Result<(), String> {
         if !(0.0..=1.0).contains(&self.assimilation_efficiency) {
             return Err("assimilation_efficiency 必须在 0–1".to_string());
+        }
+        if !(0.0..=1.0).contains(&self.reserve_share_of_digestive_loss) {
+            return Err("reserve_share_of_digestive_loss 必须在 0–1".to_string());
         }
         if !(0.0..=1.0).contains(&self.max_prey_mass_fraction_per_tick)
             || self.max_prey_mass_fraction_per_tick <= 0.0

@@ -7,6 +7,11 @@ Stage 0 的尺度常量与地理参数继续沿用 [`stage0_baseline.md`](stage0
 规则：**代码默认值必须与本表一致**。任何偏离必须先改本文件，再改代码，并在
 `docs/adr/` 记录决策。结构化版本见 [`stage1_baseline.json`](stage1_baseline.json)。
 
+加载器对根节点与所有嵌套段执行**未知键拒绝**：拼错的键不会被静默忽略。
+本文件列出的每一段（`world`/`generation`/`run_control`/`genome`/`allometry`/
+`life_history`/`population`/`ecology`/`safety_net`/`ledger`/`scheduler`）都实际
+参与世界构建或校验，不存在「写了但不生效」的参数。
+
 ## 0. 版本
 
 | 键 | 值 | 说明 |
@@ -142,13 +147,16 @@ C/N/P 是**干物质内部分账**，三者不得相加当质量，也不得与 
 
 - 同化效率 0.6；未同化部分（消化损失）按 `reserve_share_of_digestive_loss` 分为
   「进入能量储备」与「进入同格碎屑」两部分，两部分之和等于消化损失（不丢失、不凭空增加）
+  - 储备份额的碳随呼吸离体（储备不计入元素总量），能量按活体能量密度转入储备；
+  - 碎屑份额按碎屑能量密度进入同格碎屑池；活体 50 与碎屑 35 的密度差记为耗散。
 - 单 Tick 最多摄取猎物体重的 25%；猎物质量不足以支撑一场有效摄食时跳过
 
 ### 5.6 分解者矿化
 
 - 同化效率 0.3
 - 矿化 `C → atmosphere.co2_c`，`N/P → 同格可利用池`
-- 未同化部分回碎屑
+- 未同化部分全部矿化回大气与可利用池；分解者的摄入对象是碎屑而非活体，
+  因此不适用 `reserve_share_of_digestive_loss`（该键只存在于 consumer 段）
 - **能量不得无损回收**：分解者只能从碎屑中获得 `detritus` 能量密度对应的能量，
   且同化效率 < 1，剩余能量以 `metabolic_dissipation` 记账
 
@@ -176,7 +184,7 @@ C/N/P 是**干物质内部分账**，三者不得相加当质量，也不得与 
 | `min_energy_reserve` | 0.02（占维持量比例） |
 | `min_health` | 0.5 |
 | `offspring_energy_fraction` | 0.35 |
-| `offspring_mass_fraction` | 0.35 |
+| `offspring_mass_fraction` | 0.35（单后代质量占成体目标质量的上限；实际质量取 `min(亲代投资可支撑质量, 本上限)`） |
 | `sexual_partner_radius_sbl` | 50.0 |
 
 R0 只做：有性/无性两条基础路径 + 遗传继承 + 突变。
@@ -212,6 +220,9 @@ relative_residual = abs(residual) / max(abs(total_input), abs(total_initial), ep
 `residual = (期末库存 + 已耗散 + 已迁出) − (期初库存 + 外部输入 + 内部生成)`
 
 呼吸与矿化是**内部转移**（能量从活体到耗散、C 从活体到大气），不算外部输出。
+
+本段三个键全部进入世界状态：阈值与 `epsilon` 驱动逐 Tick 门禁与报告，
+`check_negative_pools_every_tick=false` 时只累计负池次数、不立即中止（默认 true）。
 
 ## 9. 变更记录
 

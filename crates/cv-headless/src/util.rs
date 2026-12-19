@@ -51,6 +51,10 @@ pub fn build_world(cmd: &Command) -> Result<(World, f64), String> {
                 .with_ecology(b.ecology.clone())
                 .with_allometry(b.allometry.clone())
                 .with_reproduction(b.reproduction.clone())
+                .with_life_history(b.life_history.clone())
+                .with_genome_defaults(b.genome_defaults.clone())
+                .with_archetype_mix(b.archetype_mix)
+                .with_ledger_policy(b.ledger_policy)
                 .with_safety_net(b.safety_net)
                 .with_environment(b.environment.clone())
                 .with_initial_population(initial_population_for(cmd, b))
@@ -63,7 +67,13 @@ pub fn build_world(cmd: &Command) -> Result<(World, f64), String> {
     };
     options.probe_count = cmd.probes;
 
+    let run_control = baseline.as_ref().map(|b| b.run_control.clone());
     let mut world = World::build(options)?;
+    if let Some(control) = run_control {
+        // 基线里的运行控制必须真正作用到调度器，否则「paused=true 却照常推进」
+        // 会让配置成为摆设。
+        *world.scheduler_mut().control_mut() = control;
+    }
     // 压测个体在初始种群之后补种：先有生态基线，再叠加载荷。
     if cmd.load_population > 0 {
         world.seed_population(cmd.load_population)?;

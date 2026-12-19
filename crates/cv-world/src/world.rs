@@ -22,7 +22,7 @@ use crate::archive::{Archive, DeathCauseCategory, OriginType};
 use crate::env::{EnvironmentField, EnvironmentFieldParams, InitialPools};
 use crate::event::{EventKind, EventLog, Fact};
 use crate::geo::{self, Geography, TerrainType};
-use crate::ledger::{ElementTotals, Ledger, LedgerBalance};
+use crate::ledger::{ElementTotals, Ledger, LedgerBalance, LedgerPolicy};
 use crate::life::{
     consumer, decomposer, mortality, producer, EcologyParams, Organism, Population,
 };
@@ -80,6 +80,14 @@ pub struct World {
     allometry: AllometryCoefficients,
     /// 繁殖参数。
     reproduction: ReproductionParams,
+    /// 生活史参数（LIFE-001~004）。播种与 `--load-population` 共用。
+    life_history: LifeHistoryParams,
+    /// 待校准基因参数（GEN-007/008/010/011）。
+    genome_defaults: GenomeDefaults,
+    /// 初始种群原型配比（POP-002）。
+    archetype_mix: [ArchetypeMix; 5],
+    /// 账本门禁策略。
+    ledger_policy: LedgerPolicy,
     /// 外部背景补给（安全网）。默认关闭，开启后全部投放量登记为外部输入。
     safety_net: crate::env::SafetyNetParams,
     /// 活体容量上限（POP-001 硬上限）。`u32::MAX` 表示不限制。
@@ -124,6 +132,14 @@ pub struct WorldBuildOptions {
     pub allometry: AllometryCoefficients,
     /// 繁殖参数（默认 `ReproductionParams::default()`）。
     pub reproduction: ReproductionParams,
+    /// 生活史参数（LIFE-001~004，播种与后代继承共用）。
+    pub life_history: LifeHistoryParams,
+    /// 待校准基因参数（GEN-007/008/010/011，播种时注入原型基因组）。
+    pub genome_defaults: GenomeDefaults,
+    /// 初始种群的原型配比（POP-002）。
+    pub archetype_mix: [ArchetypeMix; 5],
+    /// 账本门禁策略（阈值 / epsilon / 逐 Tick 负池检查）。
+    pub ledger_policy: LedgerPolicy,
     /// 外部背景补给（安全网，默认关闭）。
     pub safety_net: crate::env::SafetyNetParams,
     /// 初始资源池分布（默认按格投放 20 N / 4 P）。
@@ -147,6 +163,10 @@ impl WorldBuildOptions {
             environment: crate::env::EnvironmentFieldParams::default(),
             allometry: AllometryCoefficients::default(),
             reproduction: ReproductionParams::default(),
+            life_history: LifeHistoryParams::default(),
+            genome_defaults: GenomeDefaults::default(),
+            archetype_mix: ArchetypeMix::defaults(),
+            ledger_policy: LedgerPolicy::default(),
             safety_net: crate::env::SafetyNetParams::default(),
             initial_pools: InitialPools::default(),
             atmosphere_c: DEFAULT_ATMOSPHERE_CO2_C,
@@ -181,6 +201,30 @@ impl WorldBuildOptions {
     /// 覆盖繁殖参数。
     pub fn with_reproduction(mut self, reproduction: ReproductionParams) -> Self {
         self.reproduction = reproduction;
+        self
+    }
+
+    /// 覆盖生活史参数。
+    pub fn with_life_history(mut self, life_history: LifeHistoryParams) -> Self {
+        self.life_history = life_history;
+        self
+    }
+
+    /// 覆盖待校准基因参数。
+    pub fn with_genome_defaults(mut self, genome_defaults: GenomeDefaults) -> Self {
+        self.genome_defaults = genome_defaults;
+        self
+    }
+
+    /// 覆盖初始种群原型配比。
+    pub fn with_archetype_mix(mut self, archetype_mix: [ArchetypeMix; 5]) -> Self {
+        self.archetype_mix = archetype_mix;
+        self
+    }
+
+    /// 覆盖账本门禁策略。
+    pub fn with_ledger_policy(mut self, ledger_policy: LedgerPolicy) -> Self {
+        self.ledger_policy = ledger_policy;
         self
     }
 
@@ -226,6 +270,21 @@ const DEFAULT_ATMOSPHERE_CO2_C: f64 = 1_000_000.0;
 /// 滚动指纹链的初始值。
 const INITIAL_ROLLUP: u64 = 0x0DE0_5EED_0BAD_F00D;
 
+/// 校验原型配比：权重必须为非负有限值，且总和为正。
+fn validate_archetype_mix(mix: &[ArchetypeMix; 5]) -> Result<(), String> {
+    let mut sum = 0.0;
+    for m in mix {
+        if !(m.weight.is_finite() && m.weight >= 0.0) {
+            return Err(format!("原型 {} 的权重必须为非负有限值", m.archetype.id()));
+        }
+        sum += m.weight;
+    }
+    if sum <= 0.0 {
+        return Err("原型配比权重之和必须为正".to_string());
+    }
+    Ok(())
+}
+
 impl World {
     /// 依据配置生成世界。
     pub fn build(options: WorldBuildOptions) -> Result<Self, String> {
@@ -234,6 +293,10 @@ impl World {
         options.ecology.validate()?;
         options.allometry.validate()?;
         options.reproduction.validate()?;
+        options.life_history.validate()?;
+        options.genome_defaults.validate()?;
+        options.ledger_policy.validate()?;
+        validate_archetype_mix(&options.archetype_mix)?;
         options.safety_net.validate()?;
         options.initial_pools.validate()?;
         if !options.atmosphere_c.is_finite() || options.atmosphere_c < 0.0 {
@@ -272,6 +335,10 @@ impl World {
         let ecology = options.ecology;
         let allometry = options.allometry;
         let reproduction = options.reproduction;
+        let life_history = options.life_history;
+        let genome_defaults = options.genome_defaults;
+        let archetype_mix = options.archetype_mix;
+        let ledger_policy = options.ledger_policy;
         let safety_net = options.safety_net;
         let ledger = Ledger::new(ElementTotals::new(0.0, 0.0, 0.0), 0.0);
 
@@ -291,6 +358,10 @@ impl World {
             ecology,
             allometry,
             reproduction,
+            life_history,
+            genome_defaults,
+            archetype_mix,
+            ledger_policy,
             safety_net,
             max_population: if options.max_population == 0 {
                 u32::MAX
@@ -359,6 +430,10 @@ impl World {
             ecology: EcologyParams::default(),
             allometry: AllometryCoefficients::default(),
             reproduction: ReproductionParams::default(),
+            life_history: LifeHistoryParams::default(),
+            genome_defaults: GenomeDefaults::default(),
+            archetype_mix: ArchetypeMix::defaults(),
+            ledger_policy: LedgerPolicy::default(),
             safety_net: crate::env::SafetyNetParams::default(),
             max_population: u32::MAX,
             last_reproduction: None,
@@ -460,6 +535,26 @@ impl World {
 
     pub fn reproduction_params(&self) -> &ReproductionParams {
         &self.reproduction
+    }
+
+    /// 生活史参数（只读）。
+    pub fn life_history(&self) -> &LifeHistoryParams {
+        &self.life_history
+    }
+
+    /// 待校准基因参数（只读）。
+    pub fn genome_defaults(&self) -> &GenomeDefaults {
+        &self.genome_defaults
+    }
+
+    /// 活体容量上限（`u32::MAX` 表示不限制）。
+    pub fn max_population(&self) -> u32 {
+        self.max_population
+    }
+
+    /// 账本门禁策略（只读）。
+    pub fn ledger_policy(&self) -> &LedgerPolicy {
+        &self.ledger_policy
     }
 
     pub fn last_reproduction(&self) -> Option<&ReproductionStats> {
@@ -593,9 +688,10 @@ impl World {
         /// `60 × 0.4 × 78 / (π × 12²) ≈ 4.1`，消费者才有稳定遭遇率。
         const PATCH_RADIUS_SBL: f64 = 12.0;
 
-        let mix = ArchetypeMix::defaults();
+        let mix = self.archetype_mix;
         let allocation = ArchetypeMix::allocate_counts(&mix, count);
-        let defaults = GenomeDefaults::default();
+        let defaults = self.genome_defaults.clone();
+        let life_history = self.life_history.clone();
         let time = self.config.time_profile.clone();
         let width_sbl = self.config.bounds.width();
         let height_sbl = self.config.bounds.height();
@@ -666,7 +762,7 @@ impl World {
                         phenotype.body_mass,
                         genome,
                         phenotype,
-                        LifeHistoryParams::default(),
+                        life_history.clone(),
                         &time,
                         &self.ecology.stoichiometry,
                         reserve,
@@ -957,8 +1053,8 @@ impl World {
         self.ledger.energy.update_current(self.total_energy());
         self.ledger.negative_pool_events = self.environment.negative_pool_count() as u64;
 
-        let balance = self.ledger.settle(1e-12);
-        if balance.negative_pool_events > 0 {
+        let balance = self.ledger.settle(self.ledger_policy.epsilon);
+        if balance.negative_pool_events > 0 && self.ledger_policy.check_negative_pools_every_tick {
             // 先留档再中止：即使进程随后 panic，事件日志也能说明发生过什么。
             self.events.push(
                 self.tick,
@@ -977,7 +1073,7 @@ impl World {
                 self.tick, balance.negative_pool_events
             ));
         }
-        if !balance.passes(1e-6) {
+        if !balance.passes(self.ledger_policy.relative_residual_threshold) {
             self.ledger_violations.push(self.tick);
             self.events.push(
                 self.tick,
@@ -1035,6 +1131,17 @@ impl World {
         h.write_u64(self.ticks_executed);
         h.write_u64(self.rollup_chain);
         h.write_u64(self.geography.generation_hash);
+
+        // 影响后续结果的生活史与容量参数必须进入状态哈希：
+        // 否则「恢复后丢失容量上限」这类差异不会体现在 TEST-002 的对比里。
+        h.write_f64(self.life_history.maturity_age_days);
+        h.write_f64(self.life_history.lifespan_days);
+        h.write_f64(self.life_history.reproduction_interval_days);
+        h.write_u32(self.life_history.offspring_count);
+        h.write_u32(self.max_population);
+        h.write_f64(self.ledger_policy.relative_residual_threshold);
+        h.write_f64(self.ledger_policy.epsilon);
+        h.write_byte(self.ledger_policy.check_negative_pools_every_tick as u8);
 
         for stream in self.rng.streams() {
             h.write_str(stream.id().as_str());
@@ -1136,8 +1243,8 @@ impl World {
             pools_hash: format!("{:016x}", self.environment.pools_hash()),
         };
 
-        let threshold = 1e-6;
-        let balance = self.ledger.settle(1e-12);
+        let threshold = self.ledger_policy.relative_residual_threshold;
+        let balance = self.ledger.settle(self.ledger_policy.epsilon);
         let ledger = LedgerReport {
             energy: ResidualReport::from_account(&balance.energy),
             carbon: ResidualReport::from_account(&balance.elements.c),
@@ -1210,13 +1317,14 @@ impl World {
         use crate::report::GateReport;
 
         let mut gates = Vec::new();
+        let threshold = self.ledger_policy.relative_residual_threshold;
 
         gates.push(GateReport {
             id: "LEDGER-001".to_string(),
             name: "能量相对残差".to_string(),
-            passed: balance.energy.relative_residual <= 1e-6,
+            passed: balance.energy.relative_residual <= threshold,
             observed: format!("{:.3e}", balance.energy.relative_residual),
-            threshold: "≤ 1e-6".to_string(),
+            threshold: format!("≤ {threshold:.0e}"),
         });
         for (id, name, account) in [
             ("LEDGER-002", "碳相对残差", &balance.elements.c),
@@ -1226,9 +1334,9 @@ impl World {
             gates.push(GateReport {
                 id: id.to_string(),
                 name: name.to_string(),
-                passed: account.relative_residual <= 1e-6,
+                passed: account.relative_residual <= threshold,
                 observed: format!("{:.3e}", account.relative_residual),
-                threshold: "≤ 1e-6".to_string(),
+                threshold: format!("≤ {threshold:.0e}"),
             });
         }
         gates.push(GateReport {
@@ -1347,6 +1455,13 @@ impl World {
         self.ecology = state.ecology;
         self.allometry = state.allometry;
         self.reproduction = state.reproduction;
+        self.life_history = state.life_history;
+        self.ledger_policy = state.ledger_policy;
+        self.max_population = if state.max_population == 0 {
+            u32::MAX
+        } else {
+            state.max_population
+        };
         self.safety_net = state.safety_net;
         self.ledger = state.ledger;
         self.organisms = state.organisms;

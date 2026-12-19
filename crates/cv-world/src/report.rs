@@ -569,8 +569,8 @@ fn capability_status() -> Vec<CapabilityStatus> {
         ),
         (
             "genome_v0_schema",
-            "interface_only",
-            "仅数据结构与校验；不做基因表达、突变应用、表型映射",
+            "implemented",
+            "Genome v0 结构、异速表型映射、有性重组与突变（R0）均已接入；温度性状仍待校准",
         ),
         (
             "plant_growth",
@@ -615,7 +615,7 @@ fn capability_status() -> Vec<CapabilityStatus> {
         (
             "tauri_ui",
             "not_implemented",
-            "Stage 0 不交付 UI；UI 在 Stage 2 之后接入",
+            "Stage 1 不交付 UI；Tauri 桌面端在 Stage 2 接入（ADR-0006）",
         ),
         (
             "thermal_optimum_calibration",
@@ -634,8 +634,8 @@ fn capability_status() -> Vec<CapabilityStatus> {
         ),
         (
             "performance_budget_5000",
-            "interface_only",
-            "已按 5000 实体规模实现索引与测试，但真实性能验收需基准机",
+            "implemented",
+            "5,000 个体压测已实测（见 reports/stage-1），吞吐与 p95 均达标",
         ),
     ];
     for (name, status, note) in items {
@@ -652,8 +652,11 @@ fn open_issues() -> Vec<String> {
     vec![
         "CAL-002 模拟年长度未校准：报告与日历中 elapsed_sim_years 为 null，不得据此推导纪元时长。"
             .to_string(),
-            "GEN-007/008 温度性状与温度单位未校准：Stage 1 只保存 None，不设伪默认值。".to_string(),
-        "GEN-010/011 突变率未校准：mutation_profile 为 None 且 enabled=false。".to_string(),
+            "GEN-007/008 温度性状为原型探索值（1.0 / 0.35），已注入基因组并参与突变，但未完成校准，不得当作真实默认值。".to_string(),
+        "GEN-010/011 突变率/幅度为原型探索值（0.01 / 0.05），基线中 enabled=true 且已实际生效；未完成校准。".to_string(),
+        "K-1/K-2 分解者与消费者的长期存续未解决：有限感知半径 + 无扩散/迁徙机制，属 Stage 2 依赖。".to_string(),
+        "K-3/K-5 长跑（20k/100k Tick）在个体聚集时 p95 可能超过 16.7 ms；PERF-001 官方 5,000 个体口径实测达标。".to_string(),
+        "ISSUE-008 幼体可存活质量下限口径（成熟个体用成体目标质量、未成熟个体用当前质量）待产品确认。".to_string(),
         "地形算法为 Stage 0 简化版（无侵蚀/板块运动），不得据其结论文本化地质真实性。"
             .to_string(),
         "SpatialHash 桶尺寸固定为 1 环境格；若后续出现体型跨度极大的个体需重新评估。"

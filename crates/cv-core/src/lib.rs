@@ -22,7 +22,9 @@ pub use config::{
     CalendarProfile, InitialWorldParams, SimulationProfile, TimeProfile, UnitProfile, WorldBounds,
     WorldConfig, WorldGenerationConfig, WorldGenerationStyle,
 };
-pub use genome::{CoreTraits, GenomeModules, GenomeV0, MutationProfile, TrophicMode};
+pub use genome::{
+    CoreTraits, GenomeModules, GenomeV0, MutationClamp, MutationProfile, TrophicMode,
+};
 pub use id::{OrganismId, OrganismIdAllocator};
 pub use life_history::LifeHistoryParams;
 pub use prototypes::{Archetype, ArchetypeMix, GenomeDefaults};

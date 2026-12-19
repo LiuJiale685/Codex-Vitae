@@ -20,6 +20,43 @@
 
 use serde::{Deserialize, Serialize};
 
+/// 账本门禁策略（`config/stage1_baseline.md` §8）。
+///
+/// 阈值与 epsilon 必须由配置提供并进入世界状态，否则「改了基线阈值」
+/// 不会改变门禁结论，报告与配置会各说各话。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LedgerPolicy {
+    /// 相对残差阈值（LEDGER-001~004）。
+    pub relative_residual_threshold: f64,
+    /// 相对残差分母的下限，避免 0/0。
+    pub epsilon: f64,
+    /// 是否在每个 Tick 检查负资源池并立即中止（LEDGER-006）。
+    pub check_negative_pools_every_tick: bool,
+}
+
+impl Default for LedgerPolicy {
+    fn default() -> Self {
+        Self {
+            relative_residual_threshold: 1e-6,
+            epsilon: 1e-12,
+            check_negative_pools_every_tick: true,
+        }
+    }
+}
+
+impl LedgerPolicy {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.relative_residual_threshold > 0.0 && self.relative_residual_threshold.is_finite())
+        {
+            return Err("ledger.relative_residual_threshold 必须为正有限值".to_string());
+        }
+        if !(self.epsilon > 0.0 && self.epsilon.is_finite()) {
+            return Err("ledger.epsilon 必须为正有限值".to_string());
+        }
+        Ok(())
+    }
+}
+
 /// C/N/P 三元素分账。
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct ElementTotals {

@@ -14,15 +14,18 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use cv_core::{
-    AllometryCoefficients, WorldConfig, WorldGenerationConfig, WorldGenerationStyle,
-    GENERATION_VERSION, SCHEMA_VERSION, SIM_VERSION,
+    AllometryCoefficients, Archetype, ArchetypeMix, GenomeDefaults, LifeHistoryParams,
+    MutationClamp, WorldConfig, WorldGenerationConfig, WorldGenerationStyle, GENERATION_VERSION,
+    SCHEMA_VERSION, SIM_VERSION,
 };
 use cv_world::env::{EnvironmentFieldParams, MoistureTable, SafetyNetParams};
+use cv_world::ledger::LedgerPolicy;
 use cv_world::life::{
     ConsumerParams, DecomposerParams, EnergyDensity, EcologyParams, MortalityParams, ProducerParams,
     ReserveParams, Stoichiometry,
 };
 use cv_world::reproduction::ReproductionParams;
+use cv_world::scheduler::{RunControl, TickPhase};
 use serde_json::Value;
 
 /// 从基线配置装配出的完整构建参数。
@@ -36,6 +39,11 @@ pub struct Stage1Baseline {
     pub initial_population: u32,
     pub max_population: u32,
     pub safety_net: SafetyNetParams,
+    pub life_history: LifeHistoryParams,
+    pub genome_defaults: GenomeDefaults,
+    pub archetype_mix: [ArchetypeMix; 5],
+    pub run_control: RunControl,
+    pub ledger_policy: LedgerPolicy,
 }
 
 impl Stage1Baseline {
@@ -54,31 +62,10 @@ impl Stage1Baseline {
             .as_object()
             .ok_or_else(|| "配置根节点必须是对象".to_string())?;
 
-        reject_unknown(
-            root.keys().map(|s| s.as_str()),
-            &[
-                "sim_version",
-                "schema_version",
-                "generation_version",
-                "world",
-                "generation",
-                "run_control",
-                "geo_checks",
-                "genome",
-                "allometry",
-                "life_history",
-                "population",
-                "ecology",
-                "safety_net",
-                "ledger",
-                "scheduler",
-            ],
-            "根节点",
-        )?;
-
         // --- 版本：基线只能复述编译期常量，不允许形成第二事实源 ---
-        // 常量定义在 cv-core::version（ADR-0019）。旧 Stage 0 基线因版本过期
-        // 会在此被拒绝；这是有意为之，Stage 0 产物只作历史证据（ADR-0018）。
+        // 版本检查必须先于键白名单：Stage 0 基线含已废弃的 `geo_checks` 段，
+        // 若先做未知键检查，过期基线会得到「未知键」而非「已过期」的误导性错误。
+        // 常量定义在 cv-core::version（ADR-0019）；Stage 0 产物仅作历史证据（ADR-0018）。
         let declared_sim_version = str_of(root, &["sim_version"])?;
         if declared_sim_version != SIM_VERSION {
             return Err(format!(
@@ -100,6 +87,131 @@ impl Stage1Baseline {
                  当前构建为 {GENERATION_VERSION}"
             ));
         }
+
+        reject_unknown(
+            root.keys().map(|s| s.as_str()),
+            &[
+                "sim_version",
+                "schema_version",
+                "generation_version",
+                "world",
+                "generation",
+                "run_control",
+                "genome",
+                "allometry",
+                "life_history",
+                "population",
+                "ecology",
+                "safety_net",
+                "ledger",
+                "scheduler",
+            ],
+            "根节点",
+        )?;
+
+        // 嵌套段同样拒绝未知键：只校验根节点会让「拼错的子键」被静默忽略，
+        // 例如把 `offspring_mass_fraction` 拼错后行为完全不变却无人发现。
+        reject_unknown_nested(root, &["world"], &[
+            "seed", "map_width", "map_height", "sbl_per_cell", "minutes_per_tick",
+            "ticks_per_sim_day",
+        ])?;
+        reject_unknown_nested(root, &["generation"], &[
+            "land_ratio", "relief_scale", "landmass_style", "river_accumulation_threshold",
+            "lake_min_area_cells", "noise_octaves",
+        ])?;
+        reject_unknown_nested(root, &["run_control"], &["speed_multiplier", "paused"])?;
+        reject_unknown_nested(root, &["genome"], &[
+            "pending_calibration", "note", "thermal_optimum", "thermal_tolerance",
+            "mutation_rate", "mutation_sigma", "mutation_enabled", "mutation_clamp",
+        ])?;
+        for trait_name in [
+            "body_scale",
+            "maintenance_rate",
+            "activity_power",
+            "movement_efficiency",
+            "perception_range",
+            "water_retention",
+            "thermal_optimum",
+            "thermal_tolerance",
+            "reproductive_investment",
+        ] {
+            // `mutation_clamp` 的每个值必须是二元区间，长度与数值由后续解析校验。
+            let v = navigate(root, &["genome", "mutation_clamp", trait_name])?;
+            let pair = v
+                .as_array()
+                .ok_or_else(|| format!("genome.mutation_clamp.{trait_name} 必须是二元数组"))?;
+            if pair.len() != 2 {
+                return Err(format!("genome.mutation_clamp.{trait_name} 必须是二元数组"));
+            }
+        }
+        reject_unknown_nested(root, &["genome", "mutation_clamp"], &[
+            "body_scale",
+            "maintenance_rate",
+            "activity_power",
+            "movement_efficiency",
+            "perception_range",
+            "water_retention",
+            "thermal_optimum",
+            "thermal_tolerance",
+            "reproductive_investment",
+        ])?;
+        reject_unknown_nested(root, &["allometry"], &[
+            "pending_calibration", "base_length", "mass_coefficient", "mass_exponent",
+            "metabolic_coefficient", "metabolic_exponent", "movement_cost_factor",
+        ])?;
+        reject_unknown_nested(root, &["life_history"], &[
+            "maturity_age_days", "lifespan_days", "reproduction_interval_days", "offspring_count",
+        ])?;
+        reject_unknown_nested(root, &["population"], &["initial_count", "max_count", "mix"])?;
+        reject_unknown_nested(root, &["population", "mix"], &[
+            "fast_producer", "hardy_producer", "small_consumer", "detritivore",
+            "opportunist_consumer",
+        ])?;
+        reject_unknown_nested(root, &["ecology"], &[
+            "pending_calibration", "stoichiometry", "energy_density", "environment_field",
+            "producer", "consumer", "decomposer", "reserve", "mortality", "reproduction",
+        ])?;
+        reject_unknown_nested(root, &["ecology", "stoichiometry"], &["n_per_c", "p_per_c"])?;
+        reject_unknown_nested(root, &["ecology", "energy_density"], &[
+            "living_biomass", "detritus",
+        ])?;
+        reject_unknown_nested(root, &["ecology", "environment_field"], &[
+            "base_temperature", "latitude_temperature_gradient", "elevation_lapse_rate",
+            "base_light", "latitude_light_gradient", "moisture",
+        ])?;
+        reject_unknown_nested(root, &["ecology", "environment_field", "moisture"], &[
+            "ocean", "lake", "river", "plains", "hills", "mountains",
+        ])?;
+        reject_unknown_nested(root, &["ecology", "producer"], &[
+            "specific_fixation_per_tick", "min_water_factor", "light_half_saturation",
+        ])?;
+        reject_unknown_nested(root, &["ecology", "consumer"], &[
+            "assimilation_efficiency", "reserve_share_of_digestive_loss",
+            "max_prey_mass_fraction_per_tick", "min_prey_mass",
+        ])?;
+        reject_unknown_nested(root, &["ecology", "decomposer"], &[
+            "assimilation_efficiency", "max_detritus_fraction_per_tick", "min_detritus_mass",
+        ])?;
+        reject_unknown_nested(root, &["ecology", "reserve"], &[
+            "storage_efficiency", "starting_fraction_of_maintenance",
+            "max_fraction_of_maintenance",
+        ])?;
+        reject_unknown_nested(root, &["ecology", "mortality"], &[
+            "starvation_health_loss_per_tick", "health_recovery_per_tick",
+            "min_viable_mass_fraction", "death_energy_dissipation_ratio",
+        ])?;
+        reject_unknown_nested(root, &["ecology", "reproduction"], &[
+            "min_energy_reserve", "min_health", "offspring_energy_fraction",
+            "offspring_mass_fraction", "sexual_partner_radius_sbl",
+        ])?;
+        reject_unknown_nested(root, &["safety_net"], &[
+            "enabled", "c_deposition_per_tick", "n_deposition_per_tick",
+            "p_deposition_per_tick", "deposition_target", "note",
+        ])?;
+        reject_unknown_nested(root, &["ledger"], &[
+            "relative_residual_threshold", "epsilon", "check_negative_pools_every_tick",
+        ])?;
+        reject_unknown_nested(root, &["scheduler"], &["tick_phase_order"])?;
 
         // --- world / generation ---
         let seed = u64_of(root, &["world", "seed"])?;
@@ -158,6 +270,10 @@ impl Stage1Baseline {
                 assimilation_efficiency: f64_of(
                     root,
                     &["ecology", "consumer", "assimilation_efficiency"],
+                )?,
+                reserve_share_of_digestive_loss: f64_of(
+                    root,
+                    &["ecology", "consumer", "reserve_share_of_digestive_loss"],
                 )?,
                 max_prey_mass_fraction_per_tick: f64_of(
                     root,
@@ -257,6 +373,42 @@ impl Stage1Baseline {
         };
         allometry.validate()?;
 
+        // --- genome：待校准参数与突变钳制区间 ---
+        let genome_defaults = GenomeDefaults {
+            thermal_optimum: f64_of(root, &["genome", "thermal_optimum"])?,
+            thermal_tolerance: f64_of(root, &["genome", "thermal_tolerance"])?,
+            mutation_rate: f64_of(root, &["genome", "mutation_rate"])?,
+            mutation_sigma: f64_of(root, &["genome", "mutation_sigma"])?,
+            mutation_enabled: bool_of(root, &["genome", "mutation_enabled"])?,
+        };
+        genome_defaults.validate()?;
+
+        let clamp_pair = |trait_name: &str| -> Result<[f64; 2], String> {
+            let path = ["genome", "mutation_clamp", trait_name];
+            let pair = navigate(root, &path)?
+                .as_array()
+                .ok_or_else(|| format!("genome.mutation_clamp.{trait_name} 必须是二元数组"))?;
+            let lo = pair[0]
+                .as_f64()
+                .ok_or_else(|| format!("genome.mutation_clamp.{trait_name}[0] 不是数字"))?;
+            let hi = pair[1]
+                .as_f64()
+                .ok_or_else(|| format!("genome.mutation_clamp.{trait_name}[1] 不是数字"))?;
+            Ok([lo, hi])
+        };
+        let mutation_clamp = MutationClamp {
+            body_scale: clamp_pair("body_scale")?,
+            maintenance_rate: clamp_pair("maintenance_rate")?,
+            activity_power: clamp_pair("activity_power")?,
+            movement_efficiency: clamp_pair("movement_efficiency")?,
+            perception_range: clamp_pair("perception_range")?,
+            water_retention: clamp_pair("water_retention")?,
+            thermal_optimum: clamp_pair("thermal_optimum")?,
+            thermal_tolerance: clamp_pair("thermal_tolerance")?,
+            reproductive_investment: clamp_pair("reproductive_investment")?,
+        };
+        mutation_clamp.validate()?;
+
         // --- reproduction ---
         let reproduction = ReproductionParams {
             min_health: f64_of(root, &["ecology", "reproduction", "min_health"])?,
@@ -272,6 +424,11 @@ impl Stage1Baseline {
                 root,
                 &["ecology", "reproduction", "offspring_energy_fraction"],
             )?,
+            offspring_mass_fraction: f64_of(
+                root,
+                &["ecology", "reproduction", "offspring_mass_fraction"],
+            )?,
+            mutation_clamp,
             offspring_dispersal_radius_sbl: ReproductionParams::default()
                 .offspring_dispersal_radius_sbl,
             mutation_enabled: bool_of(root, &["genome", "mutation_enabled"])?,
@@ -284,6 +441,77 @@ impl Stage1Baseline {
         if initial_population > max_population {
             return Err(format!(
                 "初始个体 {initial_population} 大于上限 {max_population}"
+            ));
+        }
+        let weight = |key: &str| -> Result<f64, String> {
+            f64_of(root, &["population", "mix", key])
+        };
+        let archetype_mix = [
+            ArchetypeMix {
+                archetype: Archetype::FastProducer,
+                weight: weight("fast_producer")?,
+            },
+            ArchetypeMix {
+                archetype: Archetype::HardyProducer,
+                weight: weight("hardy_producer")?,
+            },
+            ArchetypeMix {
+                archetype: Archetype::SmallConsumer,
+                weight: weight("small_consumer")?,
+            },
+            ArchetypeMix {
+                archetype: Archetype::Detritivore,
+                weight: weight("detritivore")?,
+            },
+            ArchetypeMix {
+                archetype: Archetype::OpportunistConsumer,
+                weight: weight("opportunist_consumer")?,
+            },
+        ];
+
+        // --- life_history（LIFE-001~004）---
+        let life_history = LifeHistoryParams {
+            maturity_age_days: f64_of(root, &["life_history", "maturity_age_days"])?,
+            lifespan_days: f64_of(root, &["life_history", "lifespan_days"])?,
+            reproduction_interval_days: f64_of(
+                root,
+                &["life_history", "reproduction_interval_days"],
+            )?,
+            offspring_count: u32_of(root, &["life_history", "offspring_count"])?,
+        };
+        life_history.validate()?;
+
+        // --- run_control（不参与模拟结果，但必须真正作用到调度器）---
+        let mut run_control = RunControl::default();
+        run_control.set_speed(f64_of(root, &["run_control", "speed_multiplier"])?)?;
+        run_control.paused = bool_of(root, &["run_control", "paused"])?;
+
+        // --- ledger 门禁策略 ---
+        let ledger_policy = LedgerPolicy {
+            relative_residual_threshold: f64_of(
+                root,
+                &["ledger", "relative_residual_threshold"],
+            )?,
+            epsilon: f64_of(root, &["ledger", "epsilon"])?,
+            check_negative_pools_every_tick: bool_of(
+                root,
+                &["ledger", "check_negative_pools_every_tick"],
+            )?,
+        };
+        ledger_policy.validate()?;
+
+        // --- scheduler：阶段顺序是冻结契约，只能声明不能改 ---
+        let phases = navigate(root, &["scheduler", "tick_phase_order"])?
+            .as_array()
+            .ok_or_else(|| "scheduler.tick_phase_order 必须是数组".to_string())?;
+        let declared: Vec<&str> = phases
+            .iter()
+            .map(|v| v.as_str().ok_or_else(|| "阶段名必须是字符串".to_string()))
+            .collect::<Result<_, _>>()?;
+        let expected: Vec<&str> = TickPhase::ALL.iter().map(|p| p.as_str()).collect();
+        if declared != expected {
+            return Err(format!(
+                "scheduler.tick_phase_order = {declared:?} 与冻结顺序 {expected:?} 不一致（ADR-0009）"
             ));
         }
 
@@ -317,6 +545,11 @@ impl Stage1Baseline {
             initial_population,
             max_population,
             safety_net,
+            life_history,
+            genome_defaults,
+            archetype_mix,
+            run_control,
+            ledger_policy,
         })
     }
 }
@@ -333,6 +566,33 @@ fn navigate<'a>(root: &'a serde_json::Map<String, Value>, path: &[&str]) -> Resu
             .ok_or_else(|| format!("配置缺少键 `{}`", path.join(".")))?;
     }
     Ok(cur)
+}
+
+/// 拒绝嵌套对象中的未知键。路径不存在时不报错（缺键由各字段读取处报错），
+/// 这样「段整体缺失」与「段内拼错」都会得到明确错误。
+fn reject_unknown_nested(
+    root: &serde_json::Map<String, Value>,
+    path: &[&str],
+    allowed: &[&str],
+) -> Result<(), String> {
+    let mut cur: &Value = match root.get(path[0]) {
+        Some(v) => v,
+        None => return Ok(()),
+    };
+    for key in &path[1..] {
+        match cur.get(*key) {
+            Some(v) => cur = v,
+            None => return Ok(()),
+        }
+    }
+    match cur.as_object() {
+        Some(obj) => reject_unknown(
+            obj.keys().map(|s| s.as_str()),
+            allowed,
+            &path.join("."),
+        ),
+        None => Err(format!("配置键 `{}` 必须是对象", path.join("."))),
+    }
 }
 
 fn f64_of(
@@ -439,6 +699,48 @@ mod tests {
         let stage0 = include_str!("../../../config/stage0_baseline.json");
         let err = Stage1Baseline::from_json(stage0).unwrap_err();
         assert!(err.contains("历史证据"), "实际错误: {err}");
+    }
+
+    #[test]
+    fn loads_life_history_genome_and_mix() {
+        let b = Stage1Baseline::from_json(BASELINE).expect("基线配置必须可解析");
+        assert_eq!(b.life_history.maturity_age_days, 2.0);
+        assert_eq!(b.life_history.lifespan_days, 12.0);
+        assert_eq!(b.life_history.offspring_count, 2);
+        assert_eq!(b.genome_defaults.mutation_rate, 0.01);
+        assert!(b.genome_defaults.mutation_enabled);
+        assert_eq!(b.archetype_mix[0].archetype, Archetype::FastProducer);
+        assert!((b.archetype_mix[0].weight - 0.40).abs() < 1e-12);
+        assert_eq!(b.ledger_policy.relative_residual_threshold, 1e-6);
+        assert_eq!(b.reproduction.offspring_mass_fraction, 0.35);
+        // 突变钳制区间必须与基线 §1.3 一致。
+        assert_eq!(b.reproduction.mutation_clamp.body_scale, [0.5, 3.0]);
+        assert_eq!(b.reproduction.mutation_clamp.perception_range, [1.0, 20.0]);
+    }
+
+    #[test]
+    fn rejects_unknown_nested_key() {
+        let broken = BASELINE.replace("\"offspring_mass_fraction\"", "\"offspring_mass_fractoin\"");
+        let err = Stage1Baseline::from_json(&broken).unwrap_err();
+        assert!(err.contains("未知键"), "实际错误: {err}");
+        assert!(err.contains("offspring_mass_fractoin"), "实际错误: {err}");
+    }
+
+    #[test]
+    fn rejects_inverted_mutation_clamp() {
+        let broken = BASELINE.replace("\"body_scale\": [0.5, 3.0]", "\"body_scale\": [3.0, 0.5]");
+        let err = Stage1Baseline::from_json(&broken).unwrap_err();
+        assert!(err.contains("下界"), "实际错误: {err}");
+    }
+
+    #[test]
+    fn enforces_frozen_tick_phase_order() {
+        let broken = BASELINE.replace(
+            "\"tick_phase_order\": [\"tick_begin\", \"environment\", \"life\"",
+            "\"tick_phase_order\": [\"tick_begin\", \"environment\", \"growth\"",
+        );
+        let err = Stage1Baseline::from_json(&broken).unwrap_err();
+        assert!(err.contains("冻结顺序"), "实际错误: {err}");
     }
 
     #[test]

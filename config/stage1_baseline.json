@@ -26,22 +26,6 @@
     "paused": false
   },
 
-  "geo_checks": {
-    "land_ratio_tolerance": 0.06,
-    "min_largest_landmass_ratio_by_style": {
-      "continental": 0.55,
-      "archipelago": 0.30,
-      "highland": 0.55
-    },
-    "min_coastline_roughness": 0.35,
-    "min_river_downhill_ratio": 0.999,
-    "required_lake_depression_fit": 1.0,
-    "min_land_relief_terrain_ratio": 0.5,
-    "min_river_max_drop": 0.05,
-    "min_elevation_stddev": 0.05,
-    "min_watershed_outlet_resolved_ratio": 0.6
-  },
-
   "genome": {
     "pending_calibration": true,
     "note": "GEN-007/008/010/011 无校准实验，下列为原型探索值，报告中必须原样标注",
@@ -130,7 +114,6 @@
     },
     "decomposer": {
       "assimilation_efficiency": 0.3,
-      "reserve_share_of_digestive_loss": 0.5,
       "max_detritus_fraction_per_tick": 0.2,
       "min_detritus_mass": 0.001
     },

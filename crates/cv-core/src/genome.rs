@@ -71,6 +71,67 @@ impl Default for CoreTraits {
     }
 }
 
+/// 连续性状的突变钳制区间（`config/stage1_baseline.md` §1.3）。
+///
+/// 突变（GEN-010/011）产生的新值必须落在这些物理可行区间内：超出则钳制，
+/// 而不是丢弃本次突变——否则「突变是否生效」在低概率事件上不可观察。
+///
+/// 区间集中在这里，禁止散落在各代谢函数中；基线文件 `genome.mutation_clamp`
+/// 必须与本结构一致，加载时逐项校验。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MutationClamp {
+    pub body_scale: [f64; 2],
+    pub maintenance_rate: [f64; 2],
+    pub activity_power: [f64; 2],
+    pub movement_efficiency: [f64; 2],
+    pub perception_range: [f64; 2],
+    pub water_retention: [f64; 2],
+    pub thermal_optimum: [f64; 2],
+    pub thermal_tolerance: [f64; 2],
+    pub reproductive_investment: [f64; 2],
+}
+
+impl Default for MutationClamp {
+    fn default() -> Self {
+        Self {
+            body_scale: [0.5, 3.0],
+            maintenance_rate: [0.5, 2.0],
+            activity_power: [0.5, 2.0],
+            movement_efficiency: [0.5, 1.5],
+            perception_range: [1.0, 20.0],
+            water_retention: [0.0, 1.0],
+            thermal_optimum: [0.0, 2.0],
+            thermal_tolerance: [0.05, 1.0],
+            reproductive_investment: [0.05, 0.5],
+        }
+    }
+}
+
+impl MutationClamp {
+    pub fn validate(&self) -> Result<(), String> {
+        let pairs = [
+            ("body_scale", self.body_scale),
+            ("maintenance_rate", self.maintenance_rate),
+            ("activity_power", self.activity_power),
+            ("movement_efficiency", self.movement_efficiency),
+            ("perception_range", self.perception_range),
+            ("water_retention", self.water_retention),
+            ("thermal_optimum", self.thermal_optimum),
+            ("thermal_tolerance", self.thermal_tolerance),
+            ("reproductive_investment", self.reproductive_investment),
+        ];
+        for (name, [lo, hi]) in pairs {
+            if !(lo.is_finite() && hi.is_finite()) {
+                return Err(format!("{name} 的钳制区间必须为有限值"));
+            }
+            if lo > hi {
+                return Err(format!("{name} 的钳制下界 {lo} 大于上界 {hi}"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Genome v0 能力开关与模块。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenomeModules {

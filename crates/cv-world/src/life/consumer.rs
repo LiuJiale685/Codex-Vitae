@@ -280,17 +280,27 @@ pub fn process_consumers(
         let assimilated = ingest_c * consumer.assimilation_efficiency;
         let faecal = ingest_c - assimilated;
 
-        // 能量三分账。
-        let ingested_energy = ingest_c * density.living_biomass;
-        let faecal_energy = faecal * density.detritus;
-        let dissipated = (ingested_energy - assimilated * density.living_biomass - faecal_energy)
-            .max(0.0);
-        ledger.energy.record_dissipation(dissipated);
+        // ---- 消化损失分账（`config/stage1_baseline.md` §5.5）----
+        //
+        // 未同化部分按 `reserve_share_of_digestive_loss` 拆成两部分：
+        // - 储备份额：其碳随呼吸离体（储备不计入 `total_elements`），
+        //   能量按活体能量密度转入 `energy_reserve`；
+        // - 碎屑份额：三元素与能量（按碎屑能量密度）进入同格碎屑池。
+        // 两种能量密度之差（活体 50 vs 碎屑 35）是真实耗散，必须记账，
+        // 否则能量账会出现正残差。
+        let reserve_share = consumer.reserve_share_of_digestive_loss.clamp(0.0, 1.0);
+        let faecal_reserve_c = faecal * reserve_share;
+        let faecal_detritus_c = faecal - faecal_reserve_c;
+        let faecal_reserve_energy = faecal_reserve_c * density.living_biomass;
+        let faecal_detritus_energy = faecal_detritus_c * density.detritus;
+        let digestive_dissipation =
+            (faecal_detritus_c * (density.living_biomass - density.detritus)).max(0.0);
+        ledger.energy.record_dissipation(digestive_dissipation);
 
-        // 粪便回到所在格的碎屑池。
+        // 粪便（碎屑份额）回到所在格的碎屑池。
         if let Some(cell) = env.cell_of_world(px, py) {
-            let faeces = stoich.elements_of_carbon(faecal);
-            env.add_detritus(cell, faeces.c, faeces.n, faeces.p, faecal_energy);
+            let faeces = stoich.elements_of_carbon(faecal_detritus_c);
+            env.add_detritus(cell, faeces.c, faeces.n, faeces.p, faecal_detritus_energy);
         } else {
             // 理论上不会发生：坐标来自已验证的空间索引条目。
             debug_assert!(false, "摄食位置无法映射到环境格");
@@ -335,19 +345,28 @@ pub fn process_consumers(
                 (predator.health + params.mortality.health_recovery_per_tick).min(1.0);
         }
 
-        // 2) 余量补储备（`add_energy_reserve` 返回放不下的部分）。
-        let rest = (assimilated_energy - from_food).max(0.0);
-        let overflow =
-            predator.add_energy_reserve(rest, params.reserve.max_fraction_of_maintenance);
-        let to_reserve = rest - overflow;
+        // 2) 余量补储备：先放消化损失转化的储备，再放同化余量。
+        let rest_assimilated = (assimilated_energy - from_food).max(0.0);
+        let overflow_faecal = predator.add_energy_reserve(
+            faecal_reserve_energy,
+            params.reserve.max_fraction_of_maintenance,
+        );
+        // 消化损失份额放不进储备时只能耗散：其碳已随呼吸离体，不能再参与结构生长。
+        ledger.energy.record_dissipation(overflow_faecal);
+        let overflow_assimilated = predator.add_energy_reserve(
+            rest_assimilated,
+            params.reserve.max_fraction_of_maintenance,
+        );
+        let to_reserve_assimilated = rest_assimilated - overflow_assimilated;
 
-        // 3) 呼吸离体碳 = 为维持支付的 + 转入储备的（储备不计入元素质量）。
-        //    放不进储备的 `overflow` 不耗散，而是留在体内转为结构生长。
-        let respired_c = if density.living_biomass > 0.0 {
-            ((from_food + to_reserve) / density.living_biomass).min(assimilated)
+        // 3) 呼吸离体碳 = 维持用同化能量 + 转入储备的同化余量 + 消化损失储备份额。
+        //    放不进储备的同化 `overflow_assimilated` 不耗散，而是留在体内转为结构生长。
+        let respired_assimilated_c = if density.living_biomass > 0.0 {
+            ((from_food + to_reserve_assimilated) / density.living_biomass).min(assimilated)
         } else {
             0.0
         };
+        let respired_c = respired_assimilated_c + faecal_reserve_c;
         if respired_c > 0.0 {
             if let Some(c) = env.cell_of_world(px, py) {
                 env.release_atmosphere_c(respired_c);
@@ -356,8 +375,8 @@ pub fn process_consumers(
             }
         }
 
-        // 4) 剩余碳转为结构生长（结构能与这部分能量等值）。
-        let growth_c = (assimilated - respired_c).max(0.0);
+        // 4) 剩余同化碳转为结构生长（结构能与这部分能量等值）。
+        let growth_c = (assimilated - respired_assimilated_c).max(0.0);
         let gained = stoich.elements_of_carbon(growth_c);
         predator.element_c += gained.c;
         predator.element_n += gained.n;

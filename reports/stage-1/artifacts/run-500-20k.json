@@ -1,8 +1,8 @@
 {
   "report_version": 1,
   "generated_by": "cv-headless",
-  "sim_version": "0.1.0-stage0",
-  "schema_version": 1,
+  "sim_version": "0.2.0-stage1",
+  "schema_version": 2,
   "generation_version": 1,
   "genome_version": 0,
   "world_id": "world-0000000000003039",
@@ -213,9 +213,9 @@
   ],
   "spatial_index": {
     "bucket_size_sbl": 10.0,
-    "entries": 1424,
-    "buckets": 46,
-    "max_bucket_occupancy": 209,
+    "entries": 1666,
+    "buckets": 88,
+    "max_bucket_occupancy": 206,
     "note": "Stage 1 起索引登记全部活体个体与观察探针"
   },
   "rng": {
@@ -237,7 +237,7 @@
       },
       {
         "id": "reproduction",
-        "draws": 142213822,
+        "draws": 205738510,
         "enabled_in_stage0": false
       },
       {
@@ -251,91 +251,91 @@
         "enabled_in_stage0": true
       }
     ],
-    "total_draws": 142215926,
+    "total_draws": 205740614,
     "note": "各子流状态独立且随快照持久化；生成期噪声不使用运行态子流"
   },
   "id_allocator": {
     "world_namespace": 24657,
     "branch_namespace": 0,
-    "next_sequence": 20389,
-    "allocated_in_branch": 20389,
+    "next_sequence": 22270,
+    "allocated_in_branch": 22270,
     "note": "ID = world_namespace(16b) + branch_namespace(16b) + sequence(32b)，永不回收"
   },
   "snapshot": null,
   "timing": {
-    "generation_ms": 21.7958,
-    "simulation_ms": 311951.0981,
+    "generation_ms": 12.7451,
+    "simulation_ms": 420329.12570000003,
     "ticks_advanced": 20000,
-    "ticks_per_second": 64.11261291213259,
-    "microseconds_per_tick": 15597.554905,
+    "ticks_per_second": 47.581760999057025,
+    "microseconds_per_tick": 21016.456285000004,
     "timing_source": "std::time::Instant（墙钟，含调度开销）"
   },
   "determinism": {
-    "initial_state_hash": 6203374949023464528,
-    "final_state_hash": 9787051522099688035,
-    "rollup_chain": 14222228183375277066,
+    "initial_state_hash": 5040229734488043717,
+    "final_state_hash": 14151623407471961624,
+    "rollup_chain": 10830881295315226900,
     "geography_hash": 175535835106292348,
     "comparison": null
   },
   "ecology": {
     "population": {
-      "alive": 1424,
-      "producers": 908,
-      "consumers": 508,
-      "decomposers": 8,
+      "alive": 1666,
+      "producers": 1476,
+      "consumers": 190,
+      "decomposers": 0,
       "organism_elements": [
-        1620.6232714289408,
-        243.09349071433397,
-        32.41246542858444
+        2130.1305671899827,
+        319.51958507848934,
+        42.602611343800135
       ],
-      "organism_energy_reserve": 7725.128100940004,
-      "organism_structural_energy": 81031.16357144708,
+      "organism_energy_reserve": 9089.58606388357,
+      "organism_structural_energy": 106506.52835949852,
       "sexual_births": 0,
-      "asexual_births": 19889
+      "asexual_births": 21770
     },
     "environment_pools": {
-      "atmosphere_co2_c": 1001761.225077097,
-      "available_n": 147704.18376231633,
-      "available_p": 29523.22450164255,
-      "detritus_c": 7370246.248285464,
-      "detritus_n": 1105536.9372424514,
-      "detritus_p": 147404.9249657479,
-      "detritus_energy": 257958618.69005543,
+      "atmosphere_co2_c": 988550.1629340978,
+      "available_n": 145722.52443501912,
+      "available_p": 29259.00325800241,
+      "detritus_c": 7382947.803171636,
+      "detritus_n": 1107442.1704753789,
+      "detritus_p": 147658.95606347188,
+      "detritus_energy": 258403173.11107183,
       "static_field_hash": "1de447bd8e56823e",
-      "pools_hash": "d25d5073b94a3fe9"
+      "pools_hash": "6bba1d4aa787de53"
     },
     "ledger": {
       "energy": {
         "initial": 81511.77576905968,
-        "current": 258047374.9817278,
-        "dissipation": 6007168.196969407,
-        "external_input": 263973031.40354416,
-        "residual": -0.0006159842014312744,
-        "relative_residual": 2.332791528653889e-12
+        "current": 258518769.22549522,
+        "dissipation": 5284532.105631333,
+        "external_input": 263721789.5554513,
+        "residual": -0.00009381771087646484,
+        "relative_residual": 3.556350902473023e-13
       },
       "carbon": {
         "initial": 1001628.0966408639,
-        "current": 8373628.09663399,
+        "current": 8373628.096672923,
         "dissipation": 0.0,
         "external_input": 7371999.999997537,
-        "residual": -4.409812390804291e-6,
-        "relative_residual": 5.26631030171332e-13
+        "residual": 0.00003452319651842117,
+        "relative_residual": 4.122848079708787e-12
       },
       "nitrogen": {
         "initial": 147684.21449612957,
-        "current": 1253484.214495482,
+        "current": 1253484.2144954766,
         "dissipation": 0.0,
         "external_input": 1105800.000000305,
-        "residual": -9.527429938316345e-7,
-        "relative_residual": 7.600757814204963e-13
+        "residual": -9.580980986356735e-7,
+        "relative_residual": 7.643479571225176e-13
       },
       "phosphorus": {
         "initial": 29520.56193281728,
-        "current": 176960.56193281902,
+        "current": 176960.5619328181,
         "dissipation": 0.0,
         "external_input": 147440.00000004517,
-        "residual": -4.3422915041446686e-8,
-        "relative_residual": 2.453818781267265e-13
+        "residual": -4.4354237616062164e-8,
+        "relative_residual": 2.5064476023132116e-13
       },
       "negative_pool_events": 0,
       "violation_ticks": [],
@@ -343,63 +343,63 @@
       "passed": true
     },
     "archive": {
-      "births": 20389,
-      "deaths": 18965,
-      "parent_child_edges": 19889,
+      "births": 22270,
+      "deaths": 20604,
+      "parent_child_edges": 21770,
       "unresolved_parents": 0,
       "max_generation_observed": 6,
       "deaths_by_cause": [
-        14217,
-        80,
-        4668,
+        16427,
+        55,
+        4122,
         0
       ],
-      "state_hash": "c0b09d444317f796"
+      "state_hash": "e19f3611ce6c18e4"
     },
     "events": {
-      "total_recorded": 38854,
+      "total_recorded": 42374,
       "retained": 4096,
       "max_events": 4096,
       "counts": [
         {
           "kind": "birth",
-          "count": 19889
+          "count": 21770
         },
         {
           "kind": "death",
-          "count": 18965
+          "count": 20604
         }
       ],
-      "sequence_hash": "864eda4b1a071aff",
-      "state_hash": "b28f308bc1e0445a"
+      "sequence_hash": "2f34a7cd4fb24875",
+      "state_hash": "4babaca861e0f2f2"
     },
     "gates": [
       {
         "id": "LEDGER-001",
         "name": "能量相对残差",
         "passed": true,
-        "observed": "2.333e-12",
+        "observed": "3.556e-13",
         "threshold": "≤ 1e-6"
       },
       {
         "id": "LEDGER-002",
         "name": "碳相对残差",
         "passed": true,
-        "observed": "5.266e-13",
+        "observed": "4.123e-12",
         "threshold": "≤ 1e-6"
       },
       {
         "id": "LEDGER-003",
         "name": "氮相对残差",
         "passed": true,
-        "observed": "7.601e-13",
+        "observed": "7.643e-13",
         "threshold": "≤ 1e-6"
       },
       {
         "id": "LEDGER-004",
         "name": "磷相对残差",
         "passed": true,
-        "observed": "2.454e-13",
+        "observed": "2.506e-13",
         "threshold": "≤ 1e-6"
       },
       {
@@ -427,7 +427,7 @@
         "id": "PERF-001",
         "name": "吞吐与 p95 延迟",
         "passed": false,
-        "observed": "64.1 Tick/s，p50 7.002 ms，p95 59.219 ms",
+        "observed": "47.6 Tick/s，p50 8.904 ms，p95 80.844 ms",
         "threshold": "≥ 60 Tick/s 且 p95 ≤ 16.7 ms"
       },
       {
@@ -482,8 +482,8 @@
     },
     {
       "name": "genome_v0_schema",
-      "status": "interface_only",
-      "note": "仅数据结构与校验；不做基因表达、突变应用、表型映射"
+      "status": "implemented",
+      "note": "Genome v0 结构、异速表型映射、有性重组与突变（R0）均已接入；温度性状仍待校准"
     },
     {
       "name": "plant_growth",
@@ -528,7 +528,7 @@
     {
       "name": "tauri_ui",
       "status": "not_implemented",
-      "note": "Stage 0 不交付 UI；UI 在 Stage 2 之后接入"
+      "note": "Stage 1 不交付 UI；Tauri 桌面端在 Stage 2 接入（ADR-0006）"
     },
     {
       "name": "thermal_optimum_calibration",
@@ -547,14 +547,17 @@
     },
     {
       "name": "performance_budget_5000",
-      "status": "interface_only",
-      "note": "已按 5000 实体规模实现索引与测试，但真实性能验收需基准机"
+      "status": "implemented",
+      "note": "5,000 个体压测已实测（见 reports/stage-1），吞吐与 p95 均达标"
     }
   ],
   "open_issues": [
     "CAL-002 模拟年长度未校准：报告与日历中 elapsed_sim_years 为 null，不得据此推导纪元时长。",
-    "GEN-007/008 温度性状与温度单位未校准：Stage 1 只保存 None，不设伪默认值。",
-    "GEN-010/011 突变率未校准：mutation_profile 为 None 且 enabled=false。",
+    "GEN-007/008 温度性状为原型探索值（1.0 / 0.35），已注入基因组并参与突变，但未完成校准，不得当作真实默认值。",
+    "GEN-010/011 突变率/幅度为原型探索值（0.01 / 0.05），基线中 enabled=true 且已实际生效；未完成校准。",
+    "K-1/K-2 分解者与消费者的长期存续未解决：有限感知半径 + 无扩散/迁徙机制，属 Stage 2 依赖。",
+    "K-3/K-5 长跑（20k/100k Tick）在个体聚集时 p95 可能超过 16.7 ms；PERF-001 官方 5,000 个体口径实测达标。",
+    "ISSUE-008 幼体可存活质量下限口径（成熟个体用成体目标质量、未成熟个体用当前质量）待产品确认。",
     "地形算法为 Stage 0 简化版（无侵蚀/板块运动），不得据其结论文本化地质真实性。",
     "SpatialHash 桶尺寸固定为 1 环境格；若后续出现体型跨度极大的个体需重新评估。",
     "organism_id 采用 64 位紧凑编码（16+16+32）；若单分支超 2^32 个体或世界超 2^16 需升级 schema。",

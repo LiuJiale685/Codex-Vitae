@@ -575,6 +575,15 @@ pub(crate) struct Stage1State {
     pub(crate) ecology: crate::life::EcologyParams,
     pub(crate) allometry: AllometryCoefficients,
     pub(crate) reproduction: crate::reproduction::ReproductionParams,
+    /// 生活史参数（影响后代成熟期，必须随快照持久化）。
+    #[serde(default)]
+    pub(crate) life_history: cv_core::LifeHistoryParams,
+    /// 账本门禁策略（阈值/epsilon 会影响恢复后的门禁结论）。
+    #[serde(default)]
+    pub(crate) ledger_policy: crate::ledger::LedgerPolicy,
+    /// 活体容量上限。`0` 表示不限制（兼容旧快照）。
+    #[serde(default)]
+    pub(crate) max_population: u32,
     pub(crate) safety_net: crate::env::SafetyNetParams,
     pub(crate) ledger: crate::ledger::Ledger,
     pub(crate) organisms: crate::life::Population,
@@ -591,6 +600,9 @@ fn write_stage1_state(w: &mut BinaryWriter, world: &World) {
         ecology: world.ecology_params().clone(),
         allometry: world.allometry().clone(),
         reproduction: world.reproduction_params().clone(),
+        life_history: world.life_history().clone(),
+        ledger_policy: *world.ledger_policy(),
+        max_population: world.max_population(),
         safety_net: *world.safety_net_params(),
         ledger: world.ledger().clone(),
         organisms: world.organisms().clone(),
