@@ -21,6 +21,7 @@ fn build(seed: u64, probes: u32) -> World {
     World::build(WorldBuildOptions {
         config,
         probe_count: probes,
+        initial_population: 0,
     })
     .expect("世界应能成功构建")
 }
@@ -368,6 +369,7 @@ fn acceptance_11_terrain_quality_checks() {
             let world = World::build(WorldBuildOptions {
                 config,
                 probe_count: 0,
+                initial_population: 0,
             })
             .expect("世界应能成功构建");
             let metrics = TerrainMetrics::evaluate(world.geography(), &world.config().generation);

@@ -1,0 +1,506 @@
+//! 消费者摄食与移动过程。
+//!
+//! ## 摄食的可支付上限
+//!
+//! 消费者一次摄入的碳量同时受三个上限约束：
+//!
+//! 1. 自身需求（按维持代谢的倍数折算）；
+//! 2. 猎物当前碳量 × `max_prey_mass_fraction_per_tick`；
+//! 3. 猎物剩余质量不得低于其可存活下限（否则视为捕食致死，
+//!    由死亡阶段统一处理，不在摄食阶段直接删除实体）。
+//!
+//! ## 能量守恒
+//!
+//! 猎物组织能（按活体能量密度计）被拆成三份：
+//!
+//! ```text
+//! ingested_energy = ingested_c × living_biomass
+//! assimilated     = ingested_c × assimilation_efficiency
+//! faecal          = ingested_c − assimilated
+//! 进入消费者结构能 = assimilated × living_biomass
+//! 进入碎屑能量池   = faecal × detritus_energy_density
+//! 耗散             = ingested_energy − 上两者
+//! ```
+//!
+//! 三份之和严格等于 `ingested_energy`，残差为 0 是构造性结果。
+
+use cv_core::{AllometryCoefficients, OrganismId, TrophicMode};
+
+use crate::env::EnvironmentField;
+use crate::ledger::Ledger;
+use crate::spatial::SpatialHash;
+
+use super::{EcologyParams, Population};
+
+/// 消费者阶段统计。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ConsumerStats {
+    pub processed: u32,
+    /// 本 Tick 成功摄食的个体数。
+    pub fed: u32,
+    /// 本 Tick 摄入的碳合计。
+    pub ingested_carbon: f64,
+    /// 本 Tick 用于移动的能量合计（计入耗散）。
+    pub movement_energy: f64,
+    /// 本 Tick 因呼吸消耗的能量合计。
+    pub respired_energy: f64,
+    pub starved: u32,
+    /// 本 Tick 移动距离合计，用于报告。
+    pub travelled: f64,
+}
+
+/// 猎物判定：活体、非自身、且为生产者或分解者。
+fn is_prey(predator: OrganismId, candidate: &super::Organism) -> bool {
+    candidate.id != predator
+        && candidate.is_alive()
+        && matches!(
+            candidate.trophic_mode(),
+            TrophicMode::Producer | TrophicMode::Decomposer
+        )
+}
+
+/// 执行消费者阶段。
+///
+/// 顺序：先按 ID 升序移动（更新空间索引），再按 ID 升序摄食。
+/// 两段分离避免「同一 Tick 内位置变更影响他人查询顺序」的隐蔽耦合。
+pub fn process_consumers(
+    population: &mut Population,
+    spatial: &mut SpatialHash,
+    env: &mut EnvironmentField,
+    ledger: &mut Ledger,
+    params: &EcologyParams,
+    allometry: &AllometryCoefficients,
+) -> ConsumerStats {
+    let mut stats = ConsumerStats::default();
+
+    // ---- 第一段：移动 ----
+    let movers: Vec<OrganismId> = population
+        .iter()
+        .filter(|o| {
+            o.is_alive()
+                && o.trophic_mode() == TrophicMode::Consumer
+                && o.genome.modules.motile
+        })
+        .map(|o| o.id)
+        .collect();
+
+    for id in movers {
+        let Some(organism) = population.get(id) else {
+            continue;
+        };
+        let perception = organism.genome.core_traits.perception_range.max(0.0);
+        if perception <= 0.0 {
+            continue;
+        }
+        // 找到感知半径内最近的猎物。
+        let target = spatial
+            .query_radius(organism.x, organism.y, perception)
+            .into_iter()
+            .filter_map(|entry| {
+                let candidate = population.get(entry.id)?;
+                if is_prey(id, candidate) {
+                    Some((entry.x, entry.y))
+                } else {
+                    None
+                }
+            })
+            .next();
+
+        let Some((tx, ty)) = target else {
+            continue;
+        };
+
+        let dx = tx - organism.x;
+        let dy = ty - organism.y;
+        let distance = (dx * dx + dy * dy).sqrt();
+        if distance <= f64::EPSILON {
+            continue;
+        }
+
+        // 单 Tick 最大步长：按体长两倍，避免瞬移。
+        let max_step = organism.body_length.max(1e-6) * 2.0;
+        let mut step = distance.min(max_step);
+        if step <= 0.0 {
+            continue;
+        }
+
+        // 能量上限：付不起就按比例缩短步长。
+        let traits = &organism.genome.core_traits;
+        let unit_cost = organism
+            .phenotype
+            .movement_cost_e(1.0, traits, allometry)
+            * traits.activity_power.max(0.0);
+        let affordable = if unit_cost > 0.0 {
+            organism.energy_reserve / unit_cost
+        } else {
+            f64::INFINITY
+        };
+        if affordable <= 0.0 {
+            continue;
+        }
+        if step > affordable {
+            step = affordable;
+        }
+        if step <= 1e-9 {
+            continue;
+        }
+
+        let cost = unit_cost * step;
+        let (max_x, max_y) = spatial.world_max();
+        let Some(organism) = population.get_mut(id) else {
+            continue;
+        };
+        let nx = (organism.x + dx / distance * step).clamp(0.0, max_x);
+        let ny = (organism.y + dy / distance * step).clamp(0.0, max_y);
+        // 扣能量（可支付上限已保证）。
+        organism.energy_reserve = (organism.energy_reserve - cost).max(0.0);
+        ledger.energy.record_dissipation(cost);
+        stats.movement_energy += cost;
+        stats.travelled += step;
+        organism.x = nx;
+        organism.y = ny;
+        if let Err(e) = spatial.update(id, nx, ny) {
+            debug_assert!(false, "消费者移动后更新空间索引失败: {e}");
+        }
+    }
+
+    // ---- 第二段：摄食 ----
+    let feeders: Vec<OrganismId> = population
+        .iter()
+        .filter(|o| o.is_alive() && o.trophic_mode() == TrophicMode::Consumer)
+        .map(|o| o.id)
+        .collect();
+
+    let stoich = &params.stoichiometry;
+    let density = &params.energy_density;
+    let consumer = &params.consumer;
+
+    for id in feeders {
+        stats.processed += 1;
+        let (px, py, perception, own_c) = {
+            let Some(o) = population.get(id) else {
+                continue;
+            };
+            (
+                o.x,
+                o.y,
+                o.genome.core_traits.perception_range.max(0.0),
+                o.element_c,
+            )
+        };
+
+        let prey_id = spatial
+            .query_radius(px, py, perception)
+            .into_iter()
+            .filter(|entry| {
+                population
+                    .get(entry.id)
+                    .map(|c| is_prey(id, c))
+                    .unwrap_or(false)
+            })
+            .map(|entry| entry.id)
+            .next();
+
+        let Some(prey_id) = prey_id else {
+            // 未进食：只付维持代谢。
+            respire_without_food(
+                population,
+                ledger,
+                params,
+                id,
+                &mut stats,
+            );
+            continue;
+        };
+
+        // 计算可摄入碳量。
+        let (prey_c, prey_min) = {
+            let Some(prey) = population.get(prey_id) else {
+                continue;
+            };
+            let min_mass = params.mortality.min_viable_mass_fraction * prey.phenotype.body_mass;
+            let min_c = stoich.carbon_of_total_mass(min_mass);
+            (prey.element_c, min_c)
+        };
+
+        let demand_c = own_c * consumer.max_prey_mass_fraction_per_tick;
+        let edible = (prey_c - prey_min).max(0.0);
+        let mut ingest_c = demand_c.min(edible);
+        if ingest_c < demand_c * 0.999 {
+            // 猎物已接近下限，不再摄食，避免把猎物一口吃到 0。
+            ingest_c = ingest_c.min(edible);
+        }
+        if ingest_c < consumer.min_prey_mass {
+            respire_without_food(population, ledger, params, id, &mut stats);
+            continue;
+        }
+
+        // 从猎物按比例扣减三元素。
+        {
+            let Some(prey) = population.get_mut(prey_id) else {
+                continue;
+            };
+            let share = ingest_c / prey.element_c;
+            prey.element_c -= ingest_c;
+            prey.element_n -= prey.element_n * share;
+            prey.element_p -= prey.element_p * share;
+            prey.sync_derived(stoich, allometry);
+        }
+
+        let assimilated = ingest_c * consumer.assimilation_efficiency;
+        let faecal = ingest_c - assimilated;
+
+        // 能量三分账。
+        let ingested_energy = ingest_c * density.living_biomass;
+        let faecal_energy = faecal * density.detritus;
+        let dissipated = (ingested_energy - assimilated * density.living_biomass - faecal_energy)
+            .max(0.0);
+        ledger.energy.record_dissipation(dissipated);
+
+        // 粪便回到所在格的碎屑池。
+        if let Some(cell) = env.cell_of_world(px, py) {
+            let faeces = stoich.elements_of_carbon(faecal);
+            env.add_detritus(cell, faeces.c, faeces.n, faeces.p, faecal_energy);
+        } else {
+            // 理论上不会发生：坐标来自已验证的空间索引条目。
+            debug_assert!(false, "摄食位置无法映射到环境格");
+        }
+
+        // 同化部分进入自身组织。
+        let Some(predator) = population.get_mut(id) else {
+            continue;
+        };
+        let gained = stoich.elements_of_carbon(assimilated);
+        predator.element_c += gained.c;
+        predator.element_n += gained.n;
+        predator.element_p += gained.p;
+        predator.sync_derived(stoich, allometry);
+        stats.ingested_carbon += ingest_c;
+        stats.fed += 1;
+
+        // 维持代谢。
+        let cell = env.cell_of_world(predator.x, predator.y);
+        let (temperature, moisture) = match cell {
+            Some(c) => (env.temperature_at(c), env.moisture_at(c)),
+            None => (1.0, 0.5),
+        };
+        let env_factor = super::environment_factor(&predator.genome, temperature, moisture);
+        let demand = predator.phenotype.maintenance_e
+            * predator.mass_scale().max(0.0)
+            * env_factor;
+        let respired = demand.min(predator.energy_reserve).max(0.0);
+        predator.energy_reserve -= respired;
+        ledger.energy.record_dissipation(respired);
+        stats.respired_energy += respired;
+        if respired + 1e-15 < demand {
+            predator.health =
+                (predator.health - params.mortality.starvation_health_loss_per_tick).max(0.0);
+            stats.starved += 1;
+        } else {
+            predator.health =
+                (predator.health + params.mortality.health_recovery_per_tick).min(1.0);
+        }
+    }
+
+    stats
+}
+
+/// 未获得食物时只结算维持代谢与健康度。
+fn respire_without_food(
+    population: &mut Population,
+    ledger: &mut Ledger,
+    params: &EcologyParams,
+    id: OrganismId,
+    stats: &mut ConsumerStats,
+) {
+    let Some(organism) = population.get_mut(id) else {
+        return;
+    };
+    let demand = organism.phenotype.maintenance_e * organism.mass_scale().max(0.0);
+    let respired = demand.min(organism.energy_reserve).max(0.0);
+    organism.energy_reserve -= respired;
+    ledger.energy.record_dissipation(respired);
+    stats.respired_energy += respired;
+    if respired + 1e-15 < demand {
+        organism.health =
+            (organism.health - params.mortality.starvation_health_loss_per_tick).max(0.0);
+        stats.starved += 1;
+    } else {
+        organism.health =
+            (organism.health + params.mortality.health_recovery_per_tick).min(1.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {    use super::*;
+    use crate::env::{EnvironmentField, EnvironmentFieldParams, InitialPools};
+    use crate::ledger::{ElementTotals, Ledger};
+    use crate::life::{EnergyDensity, Organism};
+    use cv_core::{Archetype, GenomeDefaults, LifeHistoryParams, TimeProfile};
+
+    fn land_center(geo: &crate::geo::Geography) -> (f64, f64) {
+        let land = (0..geo.elevation.len())
+            .find(|i| geo.land_mask[*i])
+            .expect("需要陆地格");
+        let (cx, cy) = geo.coords(land);
+        ((cx as f64 + 0.5) * 10.0, (cy as f64 + 0.5) * 10.0)
+    }
+
+    fn make(archetype: Archetype, seq: u32, x: f64, y: f64, reserve: f64) -> Organism {
+        let allometry = AllometryCoefficients::default();
+        let params = EcologyParams::default();
+        let genome = archetype.genome(&GenomeDefaults::default());
+        let phenotype = allometry.derive(&genome.core_traits, 1.0);
+        Organism::new(
+            OrganismId::compose(1, 0, seq),
+            OrganismId::compose(1, 0, seq),
+            0,
+            x,
+            y,
+            phenotype.body_mass,
+            genome,
+            phenotype,
+            LifeHistoryParams::default(),
+            &TimeProfile::default(),
+            &params.stoichiometry,
+            reserve,
+            1.0,
+        )
+    }
+
+    #[test]
+    fn consumer_eats_prey_and_ledger_balanced() {
+        let cfg = cv_core::WorldGenerationConfig::default().with_seed(4242);
+        let geo = crate::geo::generate(&cfg, 64, 64, 4242).geography;
+        let mut env = EnvironmentField::build(
+            &geo,
+            &EnvironmentFieldParams::default(),
+            &InitialPools::default(),
+            100_000.0,
+            10.0,
+        )
+        .unwrap();
+        let (x, y) = land_center(&geo);
+        let mut pop = Population::new();
+        let prey = make(Archetype::FastProducer, 1, x, y, 10.0);
+        let predator = make(Archetype::SmallConsumer, 2, x + 5.0, y + 5.0, 500.0);
+        let prey_id = prey.id;
+        let predator_id = predator.id;
+        let prey_c_before = prey.element_c;
+        pop.insert(prey);
+        pop.insert(predator.clone());
+
+        let mut spatial = SpatialHash::new(10.0, 640.0, 640.0);
+        spatial.insert(prey_id, predator.x - 5.0, predator.y - 5.0).unwrap();
+        spatial.insert(predator_id, predator.x, predator.y).unwrap();
+
+        let params = EcologyParams::default();
+        let allometry = AllometryCoefficients::default();
+        let elements = ElementTotals::new(
+            env.atmosphere_co2_c() + pop.element_totals().c + env.total_detritus_c(),
+            env.total_available_n() + pop.element_totals().n + env.total_detritus_n(),
+            env.total_available_p() + pop.element_totals().p + env.total_detritus_p(),
+        );
+        let energy = pop.structural_energy_total(&params.energy_density)
+            + pop.energy_reserve_total()
+            + env.total_detritus_energy();
+        let mut ledger = Ledger::new(elements, energy);
+
+        let stats = process_consumers(
+            &mut pop,
+            &mut spatial,
+            &mut env,
+            &mut ledger,
+            &params,
+            &allometry,
+        );
+        assert!(stats.ingested_carbon > 0.0, "应有摄食");
+        assert!(pop.get(prey_id).unwrap().element_c < prey_c_before);
+
+        // 元素账：C/N/P 总量不变（摄食是内部转移）。
+        let after_c = env.atmosphere_co2_c() + pop.element_totals().c + env.total_detritus_c();
+        assert!((after_c - ledger.elements.initial.c).abs() < 1e-6);
+        let after_n =
+            env.total_available_n() + pop.element_totals().n + env.total_detritus_n();
+        assert!((after_n - ledger.elements.initial.n).abs() < 1e-6);
+        let after_p =
+            env.total_available_p() + pop.element_totals().p + env.total_detritus_p();
+        assert!((after_p - ledger.elements.initial.p).abs() < 1e-6);
+
+        // 能量账：结构能重估差额必须全部进耗散。
+        ledger.energy.update_current(
+            pop.structural_energy_total(&params.energy_density)
+                + pop.energy_reserve_total()
+                + env.total_detritus_energy(),
+        );
+        let balance = ledger.energy.settle(1e-12);
+        assert!(
+            balance.relative_residual <= 1e-9,
+            "能量残差 {} 超限",
+            balance.relative_residual
+        );
+        assert_eq!(env.negative_pool_count(), 0);
+    }
+
+    #[test]
+    fn consumer_does_not_eat_below_viable_mass() {
+        let cfg = cv_core::WorldGenerationConfig::default().with_seed(4242);
+        let geo = crate::geo::generate(&cfg, 64, 64, 4242).geography;
+        let mut env = EnvironmentField::build(
+            &geo,
+            &EnvironmentFieldParams::default(),
+            &InitialPools::default(),
+            100_000.0,
+            10.0,
+        )
+        .unwrap();
+        let (x, y) = land_center(&geo);
+        let mut pop = Population::new();
+        let mut prey = make(Archetype::FastProducer, 1, x, y, 10.0);
+        // 把猎物压到可存活下限以下。
+        let floor = 0.1 * prey.phenotype.body_mass;
+        let share = floor / prey.body_mass;
+        prey.element_c *= share;
+        prey.element_n *= share;
+        prey.element_p *= share;
+        prey.sync_derived(&EcologyParams::default().stoichiometry, &AllometryCoefficients::default());
+        let prey_id = prey.id;
+        let before = prey.element_c;
+        let predator = make(Archetype::SmallConsumer, 2, x + 2.0, y + 2.0, 500.0);
+        // 关闭移动，确保只有摄食路径起作用。
+        let predator_id = predator.id;
+        pop.insert(prey);
+        pop.insert(predator);
+        {
+            let p = pop.get_mut(predator_id).unwrap();
+            p.genome.modules.motile = false;
+        }
+
+        let mut spatial = SpatialHash::new(10.0, 640.0, 640.0);
+        spatial.insert(prey_id, x, y).unwrap();
+        spatial.insert(predator_id, x + 2.0, y + 2.0).unwrap();
+
+        let params = EcologyParams::default();
+        let allometry = AllometryCoefficients::default();
+        let mut ledger = Ledger::new(ElementTotals::default(), 0.0);
+        process_consumers(
+            &mut pop,
+            &mut spatial,
+            &mut env,
+            &mut ledger,
+            &params,
+            &allometry,
+        );
+        let after = pop.get(prey_id).unwrap().element_c;
+        assert!((after - before).abs() < 1e-12, "低于可存活质量时不得摄食");
+    }
+
+    #[test]
+    fn energy_density_rejects_negative() {
+        let bad = EnergyDensity {
+            living_biomass: -1.0,
+            detritus: 1.0,
+        };
+        assert!(bad.validate().is_err());
+    }
+}

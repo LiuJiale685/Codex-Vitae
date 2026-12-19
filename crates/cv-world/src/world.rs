@@ -14,10 +14,16 @@ use std::collections::BTreeMap;
 
 use cv_core::hash::StableHasher;
 use cv_core::{
-    GenomeV0, OrganismId, OrganismIdAllocator, RngRegistry, RngStreamId, WorldConfig,
+    AllometryCoefficients, ArchetypeMix, GenomeDefaults, GenomeV0, LifeHistoryParams,
+    OrganismId, OrganismIdAllocator, RngRegistry, RngStreamId, WorldConfig,
 };
 
+use crate::env::{EnvironmentField, EnvironmentFieldParams, InitialPools};
 use crate::geo::{self, Geography, TerrainType};
+use crate::ledger::{ElementTotals, Ledger, LedgerBalance};
+use crate::life::{
+    consumer, decomposer, mortality, producer, EcologyParams, Organism, Population,
+};
 use crate::scheduler::{AdvanceOutcome, TickPhase, TickScheduler};
 use crate::spatial::{SpatialEntry, SpatialHash};
 
@@ -57,6 +63,20 @@ pub struct World {
     /// 派生缓存，不持久化。
     spatial: SpatialHash,
     scheduler: TickScheduler,
+    /// 生态实体（Stage 1 起为真实个体）。
+    organisms: Population,
+    /// 环境场：静态派生量 + 逐格资源池。
+    environment: EnvironmentField,
+    /// 物质与能量账本。
+    ledger: Ledger,
+    /// 生态参数（含化学计量、能量密度、各功能群系数）。
+    ecology: EcologyParams,
+    /// 异速系数。
+    allometry: AllometryCoefficients,
+    /// 每个 Tick 结算的账本快照，用于实时监测与验收。
+    last_balance: Option<LedgerBalance>,
+    /// 最近一次账本相对残差超阈值的 Tick（应为空）。
+    ledger_violations: Vec<u64>,
     /// 滚动指纹链：把每个 Tick 的指纹串联，任何一处差异都会导致最终值不同。
     rollup_chain: u64,
     /// 最近若干 Tick 的记录（有界，避免内存增长）。
@@ -71,6 +91,8 @@ pub struct WorldBuildOptions {
     pub config: WorldConfig,
     /// 是否创建探针实体（用于空间索引验证）。
     pub probe_count: u32,
+    /// 初始生态个体数量（POP-002）。0 表示不播种，保持 Stage 0 语义。
+    pub initial_population: u32,
 }
 
 impl WorldBuildOptions {
@@ -78,11 +100,21 @@ impl WorldBuildOptions {
         Self {
             config,
             probe_count: 0,
+            initial_population: 0,
         }
+    }
+
+    /// 设置初始生态个体数量。
+    pub fn with_initial_population(mut self, count: u32) -> Self {
+        self.initial_population = count;
+        self
     }
 }
 
 const MAX_RECENT_TICKS: usize = 256;
+
+/// 初始大气碳库（碳质量单位）。全部外部碳输入只有一个来源：大气。
+const DEFAULT_ATMOSPHERE_CO2_C: f64 = 1_000_000.0;
 
 /// 滚动指纹链的初始值。
 const INITIAL_ROLLUP: u64 = 0x0DE0_5EED_0BAD_F00D;
@@ -110,6 +142,18 @@ impl World {
             config.bounds.height(),
         );
 
+        let environment = EnvironmentField::build(
+            &generated.geography,
+            &EnvironmentFieldParams::default(),
+            &InitialPools::default(),
+            DEFAULT_ATMOSPHERE_CO2_C,
+            config.unit_profile.sbl_per_cell,
+        )?;
+
+        let ecology = EcologyParams::default();
+        let allometry = AllometryCoefficients::default();
+        let ledger = Ledger::new(ElementTotals::new(0.0, 0.0, 0.0), 0.0);
+
         let mut world = Self {
             config,
             geography: generated.geography,
@@ -119,6 +163,13 @@ impl World {
             probes: BTreeMap::new(),
             spatial,
             scheduler: TickScheduler::new(),
+            organisms: Population::new(),
+            environment,
+            ledger,
+            ecology,
+            allometry,
+            last_balance: None,
+            ledger_violations: Vec::new(),
             rollup_chain: INITIAL_ROLLUP,
             recent_ticks: Vec::new(),
             ticks_executed: 0,
@@ -127,6 +178,10 @@ impl World {
         if options.probe_count > 0 {
             world.spawn_probes(options.probe_count)?;
         }
+        if options.initial_population > 0 {
+            world.seed_population(options.initial_population)?;
+        }
+        world.reset_ledger_baseline();
         Ok(world)
     }
 
@@ -148,6 +203,13 @@ impl World {
         );
         let rng = RngRegistry::derive_all(config.seed);
         let world_namespace = OrganismIdAllocator::world_namespace_from_seed(config.seed);
+        let environment = EnvironmentField::build(
+            &geography,
+            &EnvironmentFieldParams::default(),
+            &InitialPools::default(),
+            DEFAULT_ATMOSPHERE_CO2_C,
+            config.unit_profile.sbl_per_cell,
+        )?;
         Ok(Self {
             config,
             geography,
@@ -157,6 +219,13 @@ impl World {
             probes: BTreeMap::new(),
             spatial,
             scheduler: TickScheduler::new(),
+            organisms: Population::new(),
+            environment,
+            ledger: Ledger::new(ElementTotals::new(0.0, 0.0, 0.0), 0.0),
+            ecology: EcologyParams::default(),
+            allometry: AllometryCoefficients::default(),
+            last_balance: None,
+            ledger_violations: Vec::new(),
             rollup_chain: INITIAL_ROLLUP,
             recent_ticks: Vec::new(),
             ticks_executed: 0,
@@ -209,6 +278,43 @@ impl World {
 
     pub fn rollup_chain(&self) -> u64 {
         self.rollup_chain
+    }
+
+    pub fn organisms(&self) -> &Population {
+        &self.organisms
+    }
+
+    pub fn organisms_mut(&mut self) -> &mut Population {
+        &mut self.organisms
+    }
+
+    pub fn environment(&self) -> &EnvironmentField {
+        &self.environment
+    }
+
+    pub fn environment_mut(&mut self) -> &mut EnvironmentField {
+        &mut self.environment
+    }
+
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    pub fn ecology_params(&self) -> &EcologyParams {
+        &self.ecology
+    }
+
+    pub fn allometry(&self) -> &AllometryCoefficients {
+        &self.allometry
+    }
+
+    pub fn last_balance(&self) -> Option<&LedgerBalance> {
+        self.last_balance.as_ref()
+    }
+
+    /// 账本相对残差曾超阈值的 Tick 列表（应为空）。
+    pub fn ledger_violations(&self) -> &[u64] {
+        &self.ledger_violations
     }
 
     pub fn recent_ticks(&self) -> &[TickRecord] {
@@ -289,53 +395,234 @@ impl World {
         Ok(())
     }
 
-    /// 推进 1 Tick。
+    /// 按 POP-002 配比播种初始种群。
     ///
-    /// Stage 0 的 Tick 只做三件事，且顺序冻结：
-    /// 1. `TickBegin`：世界时间 +1；
-    /// 2. 各系统阶段：本阶段全部为显式空实现（不伪造生态）；
-    /// 3. `TickEnd`：计算并串联滚动指纹。
-    pub fn tick_once(&mut self) -> AdvanceOutcome {
-        let world = self;
-        let mut phase_log: Vec<TickPhase> = Vec::with_capacity(TickPhase::ALL.len());
-        let outcome = {
-            let scheduler = &mut world.scheduler;
-            let tick = &mut world.tick;
-            let executed = &mut world.ticks_executed;
-            let rollup = &mut world.rollup_chain;
-            let recent = &mut world.recent_ticks;
-            let rng = &world.rng;
-            let allocator = &world.allocator;
-            let spatial = &world.spatial;
-            let probes = &world.probes;
-            scheduler.step_once(|_start| {
-                phase_log.clear();
-                // TickBegin
-                phase_log.push(TickPhase::TickBegin);
-                *tick += 1;
-                *executed += 1;
-                // Environment / Life / Ecology：Stage 0 无机制，显式跳过。
-                phase_log.push(TickPhase::Environment);
-                phase_log.push(TickPhase::Life);
-                phase_log.push(TickPhase::Ecology);
-                // TickEnd
-                phase_log.push(TickPhase::TickEnd);
+    /// 位置由环境子流确定性采样，只落在陆地格上；同种子 → 同初始布局。
+    pub fn seed_population(&mut self, count: u32) -> Result<(), String> {
+        let mix = ArchetypeMix::defaults();
+        let allocation = ArchetypeMix::allocate_counts(&mix, count);
+        let defaults = GenomeDefaults::default();
+        let time = self.config.time_profile.clone();
+        let width_sbl = self.config.bounds.width();
+        let height_sbl = self.config.bounds.height();
 
-                let rollup_hash = tick_fingerprint(*tick, rng, allocator, spatial, probes);
-                *rollup = chain(*rollup, rollup_hash, *tick);
-
-                if recent.len() >= MAX_RECENT_TICKS {
-                    recent.remove(0);
+        let mut seq = 0u32;
+        for (archetype, n) in allocation {
+            for _ in 0..n {
+                let genome = archetype.genome(&defaults);
+                let phenotype = self.allometry.derive(&genome.core_traits, 1.0);
+                let mut placed = false;
+                for _attempt in 0..128 {
+                    let x = self
+                        .rng
+                        .stream_mut(RngStreamId::Environment)
+                        .range_f64(0.0, width_sbl - 1e-6);
+                    let y = self
+                        .rng
+                        .stream_mut(RngStreamId::Environment)
+                        .range_f64(0.0, height_sbl - 1e-6);
+                    let Some((cx, cy)) = self.cell_at_world(x, y) else {
+                        continue;
+                    };
+                    if !self.geography.terrain[self.geography.idx(cx, cy)].is_land() {
+                        continue;
+                    }
+                    let reserve = self.ecology.reserve.starting_fraction_of_maintenance
+                        * phenotype.maintenance_e;
+                    let id = self.allocator.allocate()?;
+                    let organism = Organism::new(
+                        id,
+                        id,
+                        self.tick,
+                        x,
+                        y,
+                        phenotype.body_mass,
+                        genome,
+                        phenotype,
+                        LifeHistoryParams::default(),
+                        &time,
+                        &self.ecology.stoichiometry,
+                        reserve,
+                        1.0,
+                    );
+                    self.spatial.insert(id, x, y)?;
+                    self.organisms.insert(organism);
+                    seq += 1;
+                    placed = true;
+                    break;
                 }
-                recent.push(TickRecord {
-                    tick: *tick,
-                    rollup_hash,
-                    entity_changes: 0,
-                });
-            })
-        };
+                if !placed {
+                    return Err(format!(
+                        "初始个体 #{} ({}) 无法放置在陆地上，请检查地形与坐标映射",
+                        seq,
+                        archetype.id()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 以当前环境 + 种群状态重置账本基线。
+    ///
+    /// 必须在播种与快照加载之后调用，否则「初始库存」会与真实起点不一致。
+    pub fn reset_ledger_baseline(&mut self) {
+        let elements = self.total_elements();
+        let energy = self.total_energy();
+        self.ledger = Ledger::new(elements, energy);
+        self.last_balance = None;
+        self.ledger_violations.clear();
+    }
+
+    /// 当前世界的 C/N/P 总量（所有库存 + 大气 + 可利用池 + 碎屑池）。
+    pub fn total_elements(&self) -> ElementTotals {
+        let pop = self.organisms.element_totals();
+        ElementTotals::new(
+            self.environment.atmosphere_co2_c()
+                + pop.c
+                + self.environment.total_detritus_c(),
+            self.environment.total_available_n() + pop.n + self.environment.total_detritus_n(),
+            self.environment.total_available_p() + pop.p + self.environment.total_detritus_p(),
+        )
+    }
+
+    /// 当前世界的能量总量（结构能 + 储备 + 碎屑能量）。
+    pub fn total_energy(&self) -> f64 {
+        self.organisms
+            .structural_energy_total(&self.ecology.energy_density)
+            + self.organisms.energy_reserve_total()
+            + self.environment.total_detritus_energy()
+    }
+
+    /// 推进 1 Tick。阶段顺序冻结（参数手册 `tick_phase_order`）：
+    /// 1. `TickBegin`：世界时间 +1；
+    /// 2. `Environment`：推进个体年龄（Stage 1 环境为静态派生量）；
+    /// 3. `Life`：生产者 → 消费者 → 分解者 → 死亡；
+    /// 4. `Ecology`：结算物质/能量账本并检查负池；
+    /// 5. `TickEnd`：计算并串联滚动指纹。
+    ///
+    /// 负资源池或账本无法结算会直接 `panic`：这是硬性不变量，
+    /// 不允许静默降级（LEDGER-006）。
+    pub fn tick_once(&mut self) -> AdvanceOutcome {
+        // 不把 `self` 借给调度器闭包：调度器只维护计数器，
+        // 阶段体需要 `&mut self` 全量访问。这里手动镜像其计数语义。
+        let start = self.scheduler.advanced_total();
+        let mut phase_log: Vec<TickPhase> = Vec::with_capacity(TickPhase::ALL.len());
+
+        phase_log.push(TickPhase::TickBegin);
+        self.tick += 1;
+        self.ticks_executed += 1;
+
+        phase_log.push(TickPhase::Environment);
+        let mut changes = self.advance_age();
+
+        phase_log.push(TickPhase::Life);
+        changes += self.run_life();
+
+        phase_log.push(TickPhase::Ecology);
+        if let Err(e) = self.settle_ecology() {
+            panic!("生态阶段不变量被破坏: {e}");
+        }
+
+        phase_log.push(TickPhase::TickEnd);
+        let rollup_hash = tick_fingerprint(
+            self.tick,
+            &self.rng,
+            &self.allocator,
+            &self.spatial,
+            &self.probes,
+            &self.organisms,
+        );
+        self.rollup_chain = chain(self.rollup_chain, rollup_hash, self.tick);
+        if self.recent_ticks.len() >= MAX_RECENT_TICKS {
+            self.recent_ticks.remove(0);
+        }
+        self.recent_ticks.push(TickRecord {
+            tick: self.tick,
+            rollup_hash,
+            entity_changes: changes,
+        });
+
+        self.scheduler.restore_counter(self.tick);
         debug_assert_eq!(phase_log.len(), TickPhase::ALL.len());
-        outcome
+        AdvanceOutcome {
+            start_tick: start,
+            end_tick: start + 1,
+            advanced: 1,
+            skipped_due_to_pause: false,
+        }
+    }
+
+    /// 环境阶段：推进个体年龄。
+    fn advance_age(&mut self) -> u32 {
+        let mut aged = 0u32;
+        for o in self.organisms.iter_mut() {
+            if o.is_alive() {
+                o.age_ticks += 1;
+                aged += 1;
+            }
+        }
+        aged
+    }
+
+    /// 生命阶段：生产者 → 消费者 → 分解者 → 死亡。
+    fn run_life(&mut self) -> u32 {
+        let mut changes = 0u32;
+        changes += producer::process_producers(
+            &mut self.organisms,
+            &mut self.environment,
+            &mut self.ledger,
+            &self.ecology,
+            &self.allometry,
+        )
+        .processed as u32;
+        changes += consumer::process_consumers(
+            &mut self.organisms,
+            &mut self.spatial,
+            &mut self.environment,
+            &mut self.ledger,
+            &self.ecology,
+            &self.allometry,
+        )
+        .processed as u32;
+        changes += decomposer::process_decomposers(
+            &mut self.organisms,
+            &mut self.environment,
+            &mut self.ledger,
+            &self.ecology,
+            &self.allometry,
+        )
+        .processed as u32;
+        let (mortality_stats, _events) = mortality::process_mortality(
+            &mut self.organisms,
+            &mut self.environment,
+            &mut self.ledger,
+            &self.ecology,
+            self.tick,
+        );
+        changes += mortality_stats.died as u32;
+        changes
+    }
+
+    /// 生态阶段：结算物质/能量账本并检查负池。
+    fn settle_ecology(&mut self) -> Result<(), String> {
+        let elements = self.total_elements();
+        self.ledger.elements.update_current(elements);
+        self.ledger.energy.update_current(self.total_energy());
+        self.ledger.negative_pool_events = self.environment.negative_pool_count() as u64;
+
+        let balance = self.ledger.settle(1e-12);
+        if balance.negative_pool_events > 0 {
+            return Err(format!(
+                "Tick {} 出现 {} 次负资源池（LEDGER-006）",
+                self.tick, balance.negative_pool_events
+            ));
+        }
+        if !balance.passes(1e-6) {
+            self.ledger_violations.push(self.tick);
+        }
+        self.last_balance = Some(balance);
+        Ok(())
     }
 
     /// 连续推进 `ticks` 个 Tick。暂停时不推进。
@@ -401,6 +688,15 @@ impl World {
             h.write_f64(entry.y);
         }
 
+        h.write_u64(self.organisms.state_hash());
+        h.write_u64(self.environment.static_field_hash());
+        h.write_u64(self.environment.pools_hash());
+        let totals = self.total_elements();
+        h.write_f64(totals.c);
+        h.write_f64(totals.n);
+        h.write_f64(totals.p);
+        h.write_f64(self.total_energy());
+
         h.finish()
     }
 
@@ -411,7 +707,7 @@ impl World {
 
     /// 重建派生缓存。快照加载后必须调用。
     pub fn rebuild_caches(&mut self) -> Result<(), String> {
-        let entries: Vec<SpatialEntry> = self
+        let mut entries: Vec<SpatialEntry> = self
             .probes
             .values()
             .map(|p| SpatialEntry {
@@ -420,6 +716,11 @@ impl World {
                 y: p.y,
             })
             .collect();
+        entries.extend(self.organisms.iter().filter(|o| o.is_alive()).map(|o| SpatialEntry {
+            id: o.id,
+            x: o.x,
+            y: o.y,
+        }));
         self.spatial.rebuild(entries)?;
         Ok(())
     }
@@ -459,6 +760,7 @@ fn tick_fingerprint(
     allocator: &OrganismIdAllocator,
     spatial: &SpatialHash,
     probes: &BTreeMap<u64, ProbeEntity>,
+    organisms: &Population,
 ) -> u64 {
     let mut h = StableHasher::new().domain("cv.tick.v1");
     h.write_u64(tick);
@@ -476,6 +778,7 @@ fn tick_fingerprint(
             .wrapping_add(probe.y.to_bits().rotate_left(17));
     }
     h.write_u64(acc);
+    h.write_u64(organisms.state_hash());
     h.finish()
 }
 

@@ -55,6 +55,11 @@ impl SpatialHash {
         self.bucket_size
     }
 
+    /// 世界坐标上界（SBL）。个体移动后需要钳制在此范围内。
+    pub fn world_max(&self) -> (f64, f64) {
+        (self.max_x, self.max_y)
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

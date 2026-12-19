@@ -25,6 +25,7 @@ pub fn build_world(cmd: &Command) -> Result<(World, f64), String> {
     let options = WorldBuildOptions {
         config,
         probe_count: cmd.probes,
+        initial_population: 0,
     };
     let world = World::build(options)?;
     let ms = started.elapsed().as_secs_f64() * 1000.0;
