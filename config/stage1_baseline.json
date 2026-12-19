@@ -1,0 +1,175 @@
+{
+  "sim_version": "0.2.0-stage1",
+  "schema_version": 2,
+  "generation_version": 1,
+
+  "world": {
+    "seed": 12345,
+    "map_width": 128,
+    "map_height": 128,
+    "sbl_per_cell": 10.0,
+    "minutes_per_tick": 1,
+    "ticks_per_sim_day": 1440
+  },
+
+  "generation": {
+    "land_ratio": 0.45,
+    "relief_scale": 1.0,
+    "landmass_style": "continental",
+    "river_accumulation_threshold": 24.0,
+    "lake_min_area_cells": 6,
+    "noise_octaves": 6
+  },
+
+  "run_control": {
+    "speed_multiplier": 1.0,
+    "paused": false
+  },
+
+  "geo_checks": {
+    "land_ratio_tolerance": 0.06,
+    "min_largest_landmass_ratio_by_style": {
+      "continental": 0.55,
+      "archipelago": 0.30,
+      "highland": 0.55
+    },
+    "min_coastline_roughness": 0.35,
+    "min_river_downhill_ratio": 0.999,
+    "required_lake_depression_fit": 1.0,
+    "min_land_relief_terrain_ratio": 0.5,
+    "min_river_max_drop": 0.05,
+    "min_elevation_stddev": 0.05,
+    "min_watershed_outlet_resolved_ratio": 0.6
+  },
+
+  "genome": {
+    "pending_calibration": true,
+    "note": "GEN-007/008/010/011 无校准实验，下列为原型探索值，报告中必须原样标注",
+    "thermal_optimum": 1.0,
+    "thermal_tolerance": 0.35,
+    "mutation_rate": 0.01,
+    "mutation_sigma": 0.05,
+    "mutation_enabled": true,
+    "mutation_clamp": {
+      "body_scale": [0.5, 3.0],
+      "maintenance_rate": [0.5, 2.0],
+      "activity_power": [0.5, 2.0],
+      "movement_efficiency": [0.5, 1.5],
+      "perception_range": [1.0, 20.0],
+      "water_retention": [0.0, 1.0],
+      "thermal_optimum": [0.0, 2.0],
+      "thermal_tolerance": [0.05, 1.0],
+      "reproductive_investment": [0.05, 0.5]
+    }
+  },
+
+  "allometry": {
+    "pending_calibration": true,
+    "base_length": 10.0,
+    "mass_coefficient": 0.02,
+    "mass_exponent": 2.5,
+    "metabolic_coefficient": 0.015,
+    "metabolic_exponent": 0.75,
+    "movement_cost_factor": 1.0
+  },
+
+  "life_history": {
+    "maturity_age_days": 2.0,
+    "lifespan_days": 12.0,
+    "reproduction_interval_days": 1.0,
+    "offspring_count": 2
+  },
+
+  "population": {
+    "initial_count": 500,
+    "max_count": 5000,
+    "mix": {
+      "fast_producer": 0.40,
+      "hardy_producer": 0.15,
+      "small_consumer": 0.25,
+      "detritivore": 0.15,
+      "opportunist_consumer": 0.05
+    }
+  },
+
+  "ecology": {
+    "pending_calibration": true,
+    "stoichiometry": {
+      "n_per_c": 0.15,
+      "p_per_c": 0.02
+    },
+    "energy_density": {
+      "living_biomass": 50.0,
+      "detritus": 35.0
+    },
+    "environment_field": {
+      "base_temperature": 1.0,
+      "latitude_temperature_gradient": 0.6,
+      "elevation_lapse_rate": 0.4,
+      "base_light": 1.0,
+      "latitude_light_gradient": 0.5,
+      "moisture": {
+        "ocean": 1.0,
+        "lake": 0.9,
+        "river": 0.9,
+        "plains": 0.6,
+        "hills": 0.45,
+        "mountains": 0.3
+      }
+    },
+    "producer": {
+      "specific_fixation_per_tick": 0.01,
+      "min_water_factor": 0.05,
+      "light_half_saturation": 0.3
+    },
+    "consumer": {
+      "assimilation_efficiency": 0.6,
+      "reserve_share_of_digestive_loss": 0.5,
+      "max_prey_mass_fraction_per_tick": 0.25,
+      "min_prey_mass": 0.01
+    },
+    "decomposer": {
+      "assimilation_efficiency": 0.3,
+      "reserve_share_of_digestive_loss": 0.5,
+      "max_detritus_fraction_per_tick": 0.2,
+      "min_detritus_mass": 0.001
+    },
+    "reserve": {
+      "storage_efficiency": 0.8,
+      "starting_fraction_of_maintenance": 5.0,
+      "max_fraction_of_maintenance": 200.0
+    },
+    "mortality": {
+      "starvation_health_loss_per_tick": 0.05,
+      "health_recovery_per_tick": 0.02,
+      "min_viable_mass_fraction": 0.25,
+      "death_energy_dissipation_ratio": 1.0
+    },
+    "reproduction": {
+      "min_energy_reserve": 0.02,
+      "min_health": 0.5,
+      "offspring_energy_fraction": 0.35,
+      "offspring_mass_fraction": 0.35,
+      "sexual_partner_radius_sbl": 50.0
+    }
+  },
+
+  "safety_net": {
+    "enabled": true,
+    "c_deposition_per_tick": 0.05,
+    "n_deposition_per_tick": 0.0075,
+    "p_deposition_per_tick": 0.001,
+    "deposition_target": "detritus_pool_iterating_cells",
+    "note": "外部背景沉降，必须登记为外部通量；关闭后允许生态崩溃，系统不得暗中补资源"
+  },
+
+  "ledger": {
+    "relative_residual_threshold": 1e-06,
+    "epsilon": 1e-12,
+    "check_negative_pools_every_tick": true
+  },
+
+  "scheduler": {
+    "tick_phase_order": ["tick_begin", "environment", "life", "ecology", "tick_end"]
+  }
+}
