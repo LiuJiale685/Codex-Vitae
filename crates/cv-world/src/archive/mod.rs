@@ -435,6 +435,36 @@ impl Archive {
         self.edges.len()
     }
 
+    /// 全部出生档案，按个体 ID 升序。
+    pub fn birth_records(&self) -> impl Iterator<Item = &BirthRecord> {
+        self.births.values()
+    }
+
+    /// 已观测到的最大代数。创始代记为 0。
+    ///
+    /// ID 单调分配（亲代必然先于后代出生），因此按 ID 升序一次遍历即可
+    /// 在 O(n) 内完成记忆化，无需递归或拓扑排序。
+    pub fn max_generation(&self) -> u32 {
+        let mut depth: BTreeMap<OrganismId, u32> = BTreeMap::new();
+        let mut max = 0u32;
+        for record in self.births.values() {
+            let parent_depth = record
+                .parent_organism_ids
+                .iter()
+                .filter_map(|p| depth.get(p).copied())
+                .max();
+            let d = match parent_depth {
+                Some(d) => d.saturating_add(1),
+                None => 0,
+            };
+            depth.insert(record.organism_id, d);
+            if d > max {
+                max = d;
+            }
+        }
+        max
+    }
+
     /// 档案状态指纹：把出生、死亡与亲子边按确定顺序写入哈希。
     ///
     /// 用于 TEST-002「同种子事件级复现」：世界哈希一旦包含档案，

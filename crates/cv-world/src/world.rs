@@ -70,6 +70,8 @@ pub struct World {
     organisms: Population,
     /// 环境场：静态派生量 + 逐格资源池。
     environment: EnvironmentField,
+    /// 环境场构建参数（快照与重建需要，缺它会静默回落默认值）。
+    environment_params: crate::env::EnvironmentFieldParams,
     /// 物质与能量账本。
     ledger: Ledger,
     /// 生态参数（含化学计量、能量密度、各功能群系数）。
@@ -78,6 +80,8 @@ pub struct World {
     allometry: AllometryCoefficients,
     /// 繁殖参数。
     reproduction: ReproductionParams,
+    /// 外部背景补给（安全网）。默认关闭，开启后全部投放量登记为外部输入。
+    safety_net: crate::env::SafetyNetParams,
     /// 本 Tick 的繁殖统计（供报告读取）。
     last_reproduction: Option<ReproductionStats>,
     /// 累计出生记录（Stage 1 只保留最近若干，完整档案在 `archive` 中）。
@@ -106,6 +110,16 @@ pub struct WorldBuildOptions {
     pub probe_count: u32,
     /// 初始生态个体数量（POP-002）。0 表示不播种，保持 Stage 0 语义。
     pub initial_population: u32,
+    /// 生态参数（默认 `EcologyParams::default()`）。
+    pub ecology: EcologyParams,
+    /// 环境场参数（温度/光照/水分查表，默认 `EnvironmentFieldParams::default()`）。
+    pub environment: crate::env::EnvironmentFieldParams,
+    /// 异速系数（默认 `AllometryCoefficients::default()`）。
+    pub allometry: AllometryCoefficients,
+    /// 繁殖参数（默认 `ReproductionParams::default()`）。
+    pub reproduction: ReproductionParams,
+    /// 外部背景补给（安全网，默认关闭）。
+    pub safety_net: crate::env::SafetyNetParams,
 }
 
 impl WorldBuildOptions {
@@ -114,12 +128,53 @@ impl WorldBuildOptions {
             config,
             probe_count: 0,
             initial_population: 0,
+            ecology: EcologyParams::default(),
+            environment: crate::env::EnvironmentFieldParams::default(),
+            allometry: AllometryCoefficients::default(),
+            reproduction: ReproductionParams::default(),
+            safety_net: crate::env::SafetyNetParams::default(),
         }
+    }
+
+    /// 设置探针数量。
+    pub fn with_probe_count(mut self, count: u32) -> Self {
+        self.probe_count = count;
+        self
     }
 
     /// 设置初始生态个体数量。
     pub fn with_initial_population(mut self, count: u32) -> Self {
         self.initial_population = count;
+        self
+    }
+
+    /// 覆盖生态参数。
+    pub fn with_ecology(mut self, ecology: EcologyParams) -> Self {
+        self.ecology = ecology;
+        self
+    }
+
+    /// 覆盖异速系数。
+    pub fn with_allometry(mut self, allometry: AllometryCoefficients) -> Self {
+        self.allometry = allometry;
+        self
+    }
+
+    /// 覆盖繁殖参数。
+    pub fn with_reproduction(mut self, reproduction: ReproductionParams) -> Self {
+        self.reproduction = reproduction;
+        self
+    }
+
+    /// 覆盖环境场参数。
+    pub fn with_environment(mut self, environment: crate::env::EnvironmentFieldParams) -> Self {
+        self.environment = environment;
+        self
+    }
+
+    /// 覆盖安全网参数。
+    pub fn with_safety_net(mut self, safety_net: crate::env::SafetyNetParams) -> Self {
+        self.safety_net = safety_net;
         self
     }
 }
@@ -140,6 +195,10 @@ impl World {
     pub fn build(options: WorldBuildOptions) -> Result<Self, String> {
         let config = options.config;
         config.validate()?;
+        options.ecology.validate()?;
+        options.allometry.validate()?;
+        options.reproduction.validate()?;
+        options.safety_net.validate()?;
 
         let generated = geo::generate(
             &config.generation,
@@ -158,16 +217,19 @@ impl World {
             config.bounds.height(),
         );
 
+        let environment_params = options.environment;
         let environment = EnvironmentField::build(
             &generated.geography,
-            &EnvironmentFieldParams::default(),
+            &environment_params,
             &InitialPools::default(),
             DEFAULT_ATMOSPHERE_CO2_C,
             config.unit_profile.sbl_per_cell,
         )?;
 
-        let ecology = EcologyParams::default();
-        let allometry = AllometryCoefficients::default();
+        let ecology = options.ecology;
+        let allometry = options.allometry;
+        let reproduction = options.reproduction;
+        let safety_net = options.safety_net;
         let ledger = Ledger::new(ElementTotals::new(0.0, 0.0, 0.0), 0.0);
 
         let mut world = Self {
@@ -181,10 +243,12 @@ impl World {
             scheduler: TickScheduler::new(),
             organisms: Population::new(),
             environment,
+            environment_params,
             ledger,
             ecology,
             allometry,
-            reproduction: ReproductionParams::default(),
+            reproduction,
+            safety_net,
             last_reproduction: None,
             recent_births: Vec::new(),
             archive: Archive::new(),
@@ -242,10 +306,12 @@ impl World {
             scheduler: TickScheduler::new(),
             organisms: Population::new(),
             environment,
+            environment_params: crate::env::EnvironmentFieldParams::default(),
             ledger: Ledger::new(ElementTotals::new(0.0, 0.0, 0.0), 0.0),
             ecology: EcologyParams::default(),
             allometry: AllometryCoefficients::default(),
             reproduction: ReproductionParams::default(),
+            safety_net: crate::env::SafetyNetParams::default(),
             last_reproduction: None,
             recent_births: Vec::new(),
             archive: Archive::new(),
@@ -322,6 +388,11 @@ impl World {
         &mut self.environment
     }
 
+    /// 环境场构建参数（只读）。
+    pub fn environment_params(&self) -> &crate::env::EnvironmentFieldParams {
+        &self.environment_params
+    }
+
     pub fn ledger(&self) -> &Ledger {
         &self.ledger
     }
@@ -344,6 +415,11 @@ impl World {
 
     pub fn last_reproduction(&self) -> Option<&ReproductionStats> {
         self.last_reproduction.as_ref()
+    }
+
+    /// 安全网参数（只读）。
+    pub fn safety_net_params(&self) -> &crate::env::SafetyNetParams {
+        &self.safety_net
     }
 
     /// 最近出生的后代记录（上限 `MAX_RECENT_BIRTHS`，跨 Tick 保留）。
@@ -447,13 +523,59 @@ impl World {
     /// 按 POP-002 配比播种初始种群。
     ///
     /// 位置由环境子流确定性采样，只落在陆地格上；同种子 → 同初始布局。
+    ///
+    /// ## 为什么是「局域群落」而不是全域均匀撒点
+    ///
+    /// 感知半径 GEN-005 默认 5 SBL，而 1 环境格 = 10 SBL（`unit_profile`）。
+    /// 若把 5,000 个体均匀撒到 7,000+ 陆地格上，局部密度约 0.7 个体/格，
+    /// 消费者的感知半径平均只能覆盖 0.5 个格，几乎必然找不到猎物而在几十 Tick 内
+    /// 全部饿死——那是初始条件不可行，不是生态过程有问题。
+    ///
+    /// 因此把个体投放到若干个**斑块**（每斑块约 `PATCH_SIZE` 个体），
+    /// 各功能群在同一斑块内混合，食物网在局部即可成立。
+    /// 斑块中心仍由环境子流采样，因此同种子布局完全可复现。
     pub fn seed_population(&mut self, count: u32) -> Result<(), String> {
+        /// 每个斑块承载的个体数（经验值：使斑块半径内的期望猎物数 > 10）。
+        const PATCH_SIZE: u32 = 60;
+        /// 斑块半径（SBL）。
+        ///
+        /// 必须与感知半径（GEN-005 默认 5 SBL）同量级：斑块内 60 个体、生产者占 40%，
+        /// 半径 12 SBL 时感知圆面积（≈78 SBL²）覆盖的期望生产者数约为
+        /// `60 × 0.4 × 78 / (π × 12²) ≈ 4.1`，消费者才有稳定遭遇率。
+        const PATCH_RADIUS_SBL: f64 = 12.0;
+
         let mix = ArchetypeMix::defaults();
         let allocation = ArchetypeMix::allocate_counts(&mix, count);
         let defaults = GenomeDefaults::default();
         let time = self.config.time_profile.clone();
         let width_sbl = self.config.bounds.width();
         let height_sbl = self.config.bounds.height();
+        let patch_count = count.div_ceil(PATCH_SIZE).max(1);
+
+        // 先采样斑块中心（只保留落在陆地上的中心）。
+        let mut patch_centers: Vec<(f64, f64)> = Vec::new();
+        let mut guard = 0u64;
+        while (patch_centers.len() as u32) < patch_count {
+            guard += 1;
+            if guard > 100_000 {
+                return Err("无法采样到足够的陆地斑块中心，请检查地形生成".to_string());
+            }
+            let x = self
+                .rng
+                .stream_mut(RngStreamId::Environment)
+                .range_f64(0.0, width_sbl - 1e-6);
+            let y = self
+                .rng
+                .stream_mut(RngStreamId::Environment)
+                .range_f64(0.0, height_sbl - 1e-6);
+            let Some((cx, cy)) = self.cell_at_world(x, y) else {
+                continue;
+            };
+            if !self.geography.terrain[self.geography.idx(cx, cy)].is_land() {
+                continue;
+            }
+            patch_centers.push((x, y));
+        }
 
         let mut seq = 0u32;
         for (archetype, n) in allocation {
@@ -461,15 +583,22 @@ impl World {
                 let genome = archetype.genome(&defaults);
                 let phenotype = self.allometry.derive(&genome.core_traits, 1.0);
                 let mut placed = false;
-                for _attempt in 0..128 {
-                    let x = self
-                        .rng
-                        .stream_mut(RngStreamId::Environment)
-                        .range_f64(0.0, width_sbl - 1e-6);
-                    let y = self
-                        .rng
-                        .stream_mut(RngStreamId::Environment)
-                        .range_f64(0.0, height_sbl - 1e-6);
+                for attempt in 0..256 {
+                    // 轮流分配到各斑块，保证每个斑块都有完整的食物网组成。
+                    let (pcx, pcy) =
+                        patch_centers[(seq as usize + attempt) % patch_centers.len()];
+                    let x = (pcx
+                        + self
+                            .rng
+                            .stream_mut(RngStreamId::Environment)
+                            .range_f64(-PATCH_RADIUS_SBL, PATCH_RADIUS_SBL))
+                    .clamp(0.0, width_sbl - 1e-6);
+                    let y = (pcy
+                        + self
+                            .rng
+                            .stream_mut(RngStreamId::Environment)
+                            .range_f64(-PATCH_RADIUS_SBL, PATCH_RADIUS_SBL))
+                    .clamp(0.0, height_sbl - 1e-6);
                     let Some((cx, cy)) = self.cell_at_world(x, y) else {
                         continue;
                     };
@@ -569,6 +698,9 @@ impl World {
         let mut changes = self.advance_age();
 
         phase_log.push(TickPhase::Life);
+        // 安全网投放必须先于生命阶段：让本 Tick 追加的碎屑可被分解者取用，
+        // 且投放量在 `settle_ecology` 时计入 external_input，账本仍然闭合。
+        changes += self.apply_safety_net();
         changes += self.run_life();
 
         phase_log.push(TickPhase::Ecology);
@@ -605,9 +737,30 @@ impl World {
         }
     }
 
+    /// 安全网：向陆地格碎屑池投放背景补给，并登记为外部输入。
+    ///
+    /// 关闭时是纯 no-op，不产生任何状态变化（因此不改变哈希）。
+    fn apply_safety_net(&mut self) -> u32 {
+        if !self.safety_net.enabled {
+            return 0;
+        }
+        let detritus_density = self.ecology.energy_density.detritus;
+        let (c, n, p, energy) = self
+            .environment
+            .deposit_safety_net(&self.safety_net, detritus_density);
+        if c == 0.0 && n == 0.0 && p == 0.0 && energy == 0.0 {
+            return 0;
+        }
+        self.ledger
+            .elements
+            .record_external_input(&ElementTotals::new(c, n, p));
+        // 元素与能量必须同源登记：只投元素会让分解者凭空造出结构能。
+        self.ledger.energy.record_external_input(energy);
+        1
+    }
+
     /// 环境阶段：推进个体年龄。
-    fn advance_age(&mut self) -> u32 {
-        let mut aged = 0u32;
+    fn advance_age(&mut self) -> u32 {        let mut aged = 0u32;
         for o in self.organisms.iter_mut() {
             if o.is_alive() {
                 o.age_ticks += 1;
@@ -871,6 +1024,192 @@ impl World {
         self.geography.generation_hash
     }
 
+    /// 装配 Stage 1 生态报告。所有数字直接取自世界状态，不含占位值。
+    ///
+    /// 传 `inputs` 是本次运行的实测输入（Tick 数、耗时、分段延迟），
+    /// 用于把门禁结论与性能指标绑到同一次运行上。
+    pub fn ecology_report(
+        &self,
+        inputs: &crate::report::EcologyReportInputs,
+    ) -> crate::report::EcologyReport {
+        use crate::report::{
+            ArchiveReport, EcologyReport, EnvironmentPoolReport, EventCountReport, EventReport,
+            LedgerReport, PopulationReport, ResidualReport,
+        };
+
+        let (producers, consumers, decomposers) = self.organisms.counts_by_trophic_mode();
+        let organism_elements = self.organisms.element_totals();
+
+        // 有性/无性出生次数从档案统计（档案是出生事实的唯一权威源）。
+        let mut sexual = 0u64;
+        let mut asexual = 0u64;
+        for record in self.archive.birth_records() {
+            match record.origin_type {
+                OriginType::Offspring => match record.parent_organism_ids.len() {
+                    2 => sexual += 1,
+                    1 => asexual += 1,
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+
+        let population = PopulationReport {
+            alive: self.organisms.alive_count(),
+            producers,
+            consumers,
+            decomposers,
+            organism_elements: [organism_elements.c, organism_elements.n, organism_elements.p],
+            organism_energy_reserve: self.organisms.energy_reserve_total(),
+            organism_structural_energy: self
+                .organisms
+                .structural_energy_total(&self.ecology.energy_density),
+            sexual_births: sexual,
+            asexual_births: asexual,
+        };
+
+        let environment_pools = EnvironmentPoolReport {
+            atmosphere_co2_c: self.environment.atmosphere_co2_c(),
+            available_n: self.environment.total_available_n(),
+            available_p: self.environment.total_available_p(),
+            detritus_c: self.environment.total_detritus_c(),
+            detritus_n: self.environment.total_detritus_n(),
+            detritus_p: self.environment.total_detritus_p(),
+            detritus_energy: self.environment.total_detritus_energy(),
+            static_field_hash: format!("{:016x}", self.environment.static_field_hash()),
+            pools_hash: format!("{:016x}", self.environment.pools_hash()),
+        };
+
+        let threshold = 1e-6;
+        let balance = self.ledger.settle(1e-12);
+        let ledger = LedgerReport {
+            energy: ResidualReport::from_account(&balance.energy),
+            carbon: ResidualReport::from_account(&balance.elements.c),
+            nitrogen: ResidualReport::from_account(&balance.elements.n),
+            phosphorus: ResidualReport::from_account(&balance.elements.p),
+            negative_pool_events: self.ledger.negative_pool_events,
+            violation_ticks: self.ledger_violations.clone(),
+            threshold,
+            passed: self.ledger_violations.is_empty() && balance.passes(threshold),
+        };
+
+        let archive = ArchiveReport {
+            births: self.archive.birth_count() as u64,
+            deaths: self.archive.death_count() as u64,
+            parent_child_edges: self.archive.edge_count() as u64,
+            unresolved_parents: self.archive.unresolved_parents(),
+            max_generation_observed: self.archive.max_generation(),
+            state_hash: format!("{:016x}", self.archive.state_hash()),
+        };
+
+        let events = EventReport {
+            total_recorded: self.events.total_recorded(),
+            retained: self.events.records().len(),
+            max_events: crate::event::DEFAULT_MAX_EVENTS,
+            counts: self
+                .events
+                .counts()
+                .iter()
+                .map(|(kind, count)| EventCountReport {
+                    kind: kind.clone(),
+                    count: *count,
+                })
+                .collect(),
+            sequence_hash: format!("{:016x}", self.events.sequence_hash()),
+            state_hash: format!("{:016x}", self.events.state_hash()),
+        };
+
+        let gates = self.stage1_gates(inputs, &balance, &population);
+
+        EcologyReport {
+            population,
+            environment_pools,
+            ledger,
+            archive,
+            events,
+            gates,
+        }
+    }
+
+    /// 逐条计算 Stage 1 门禁实测结论。
+    fn stage1_gates(
+        &self,
+        inputs: &crate::report::EcologyReportInputs,
+        balance: &LedgerBalance,
+        population: &crate::report::PopulationReport,
+    ) -> Vec<crate::report::GateReport> {
+        use crate::report::GateReport;
+
+        let mut gates = Vec::new();
+
+        gates.push(GateReport {
+            id: "LEDGER-001".to_string(),
+            name: "能量相对残差".to_string(),
+            passed: balance.energy.relative_residual <= 1e-6,
+            observed: format!("{:.3e}", balance.energy.relative_residual),
+            threshold: "≤ 1e-6".to_string(),
+        });
+        for (id, name, account) in [
+            ("LEDGER-002", "碳相对残差", &balance.elements.c),
+            ("LEDGER-003", "氮相对残差", &balance.elements.n),
+            ("LEDGER-004", "磷相对残差", &balance.elements.p),
+        ] {
+            gates.push(GateReport {
+                id: id.to_string(),
+                name: name.to_string(),
+                passed: account.relative_residual <= 1e-6,
+                observed: format!("{:.3e}", account.relative_residual),
+                threshold: "≤ 1e-6".to_string(),
+            });
+        }
+        gates.push(GateReport {
+            id: "LEDGER-006".to_string(),
+            name: "资源池不得为负".to_string(),
+            passed: self.ledger.negative_pool_events == 0,
+            observed: format!("{} 次", self.ledger.negative_pool_events),
+            threshold: "0 次".to_string(),
+        });
+
+        gates.push(GateReport {
+            id: "POP-002".to_string(),
+            name: "初始个体 500（可配）".to_string(),
+            passed: inputs.initial_population == 500,
+            observed: format!("{}", inputs.initial_population),
+            threshold: "500".to_string(),
+        });
+        gates.push(GateReport {
+            id: "POP-001".to_string(),
+            name: "5,000 个体压测".to_string(),
+            passed: inputs.peak_population >= 5000 || inputs.load_population >= 5000,
+            observed: format!("峰值 {}（压测负载 {}）", inputs.peak_population, inputs.load_population),
+            threshold: "≥ 5,000".to_string(),
+        });
+        gates.push(GateReport {
+            id: "PERF-001".to_string(),
+            name: "吞吐与 p95 延迟".to_string(),
+            passed: inputs.ticks_per_second >= 60.0 && inputs.p95_tick_ms <= 16.7,
+            observed: format!(
+                "{:.1} Tick/s，p50 {:.3} ms，p95 {:.3} ms",
+                inputs.ticks_per_second, inputs.p50_tick_ms, inputs.p95_tick_ms
+            ),
+            threshold: "≥ 60 Tick/s 且 p95 ≤ 16.7 ms".to_string(),
+        });
+        gates.push(GateReport {
+            id: "TEST-001".to_string(),
+            name: "100,000 Tick 无崩溃".to_string(),
+            passed: inputs.ticks >= 100_000 && !inputs.crashed,
+            observed: format!(
+                "{} Tick，崩溃 {}",
+                inputs.ticks,
+                if inputs.crashed { "是" } else { "否" }
+            ),
+            threshold: "≥ 100,000 Tick 且不崩溃".to_string(),
+        });
+
+        let _ = population;
+        gates
+    }
+
     /// 重建派生缓存。快照加载后必须调用。
     pub fn rebuild_caches(&mut self) -> Result<(), String> {
         let mut entries: Vec<SpatialEntry> = self
@@ -924,9 +1263,11 @@ impl World {
         state: crate::snapshot::Stage1State,
     ) -> Result<(), String> {
         self.environment = state.environment;
+        self.environment_params = state.environment_params;
         self.ecology = state.ecology;
         self.allometry = state.allometry;
         self.reproduction = state.reproduction;
+        self.safety_net = state.safety_net;
         self.ledger = state.ledger;
         self.organisms = state.organisms;
         self.archive = state.archive;

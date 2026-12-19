@@ -4,8 +4,9 @@ use cv_core::{WorldConfig, WorldGenerationConfig};
 use cv_world::world::{World, WorldBuildOptions};
 
 use crate::cli::Command;
+use crate::config::Stage1Baseline;
 
-/// 依据命令构造世界配置。
+/// 依据命令构造世界配置（不含 Stage 1 基线文件）。
 pub fn build_config(cmd: &Command) -> Result<WorldConfig, String> {
     let mut generation = WorldGenerationConfig::default()
         .with_seed(cmd.seed)
@@ -18,18 +19,66 @@ pub fn build_config(cmd: &Command) -> Result<WorldConfig, String> {
     Ok(config)
 }
 
+/// 读取 `--config` 指定的基线（未指定则返回 None）。
+pub fn load_baseline(cmd: &Command) -> Result<Option<Stage1Baseline>, String> {
+    match &cmd.config_path {
+        Some(path) => Ok(Some(Stage1Baseline::load(path)?)),
+        None => Ok(None),
+    }
+}
+
 /// 构建世界。返回 (world, 生成耗时毫秒)。
+///
+/// 给了 `--config` 时，世界参数全部来自基线文件（种子仍可用 `--seed` 覆盖），
+/// 并按 POP-002 播种初始种群；`--population` 显式给出时以命令行为准。
 pub fn build_world(cmd: &Command) -> Result<(World, f64), String> {
-    let config = build_config(cmd)?;
     let started = std::time::Instant::now();
-    let options = WorldBuildOptions {
-        config,
-        probe_count: cmd.probes,
-        initial_population: 0,
+    let baseline = load_baseline(cmd)?;
+
+    let mut options = match &baseline {
+        Some(b) => {
+            let mut config = b.world.clone();
+            if cmd.seed != config.seed {
+                config = WorldConfig::with_generation(cmd.seed, config.generation.clone());
+                config.map_width = b.world.map_width;
+                config.map_height = b.world.map_height;
+                config.bounds = b.world.bounds.clone();
+                config.unit_profile = b.world.unit_profile.clone();
+                config.time_profile = b.world.time_profile.clone();
+                config.simulation_profile = b.world.simulation_profile.clone();
+            }
+            WorldBuildOptions::new(config)
+                .with_ecology(b.ecology.clone())
+                .with_allometry(b.allometry.clone())
+                .with_reproduction(b.reproduction.clone())
+                .with_safety_net(b.safety_net)
+                .with_environment(b.environment.clone())
+                .with_initial_population(initial_population_for(cmd, b))
+        }
+        None => {
+            let config = build_config(cmd)?;
+            WorldBuildOptions::new(config).with_initial_population(cmd.population)
+        }
     };
-    let world = World::build(options)?;
+    options.probe_count = cmd.probes;
+
+    let mut world = World::build(options)?;
+    // 压测个体在初始种群之后补种：先有生态基线，再叠加载荷。
+    if cmd.load_population > 0 {
+        world.seed_population(cmd.load_population)?;
+        world.reset_ledger_baseline();
+    }
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     Ok((world, ms))
+}
+
+/// `--population` 优先；为 0 时用基线文件的 `population.initial_count`。
+fn initial_population_for(cmd: &Command, baseline: &Stage1Baseline) -> u32 {
+    if cmd.population > 0 {
+        cmd.population
+    } else {
+        baseline.initial_population
+    }
 }
 
 /// 人类可读的毫秒/秒格式化。

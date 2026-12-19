@@ -571,9 +571,11 @@ fn read_geography(r: &mut BinaryReader<'_>) -> Result<Geography, String> {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Stage1State {
     pub(crate) environment: crate::env::EnvironmentField,
+    pub(crate) environment_params: crate::env::EnvironmentFieldParams,
     pub(crate) ecology: crate::life::EcologyParams,
     pub(crate) allometry: AllometryCoefficients,
     pub(crate) reproduction: crate::reproduction::ReproductionParams,
+    pub(crate) safety_net: crate::env::SafetyNetParams,
     pub(crate) ledger: crate::ledger::Ledger,
     pub(crate) organisms: crate::life::Population,
     pub(crate) archive: crate::archive::Archive,
@@ -585,9 +587,11 @@ pub(crate) struct Stage1State {
 fn write_stage1_state(w: &mut BinaryWriter, world: &World) {
     let state = Stage1State {
         environment: world.environment().clone(),
+        environment_params: world.environment_params().clone(),
         ecology: world.ecology_params().clone(),
         allometry: world.allometry().clone(),
         reproduction: world.reproduction_params().clone(),
+        safety_net: *world.safety_net_params(),
         ledger: world.ledger().clone(),
         organisms: world.organisms().clone(),
         archive: world.archive().clone(),

@@ -162,6 +162,55 @@ impl InitialPools {
     }
 }
 
+/// 外部背景补给（安全网，机制规格 §3.3、TEST-009）。
+///
+/// 语义严格限定为「可审计的低速率外部输入」：
+/// - 每 Tick 向**每个陆地格**的碎屑池投放固定的 C/N/P；
+/// - 全部投放量登记进 `Ledger::elements.external_input`，账本残差因此仍然闭合；
+/// - 只投放元素，不附赠能量（风化输入不带可用能量，避免凭空造能量）；
+/// - `enabled = false` 时完全不投放，允许生态因资源耗尽而崩溃。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SafetyNetParams {
+    pub enabled: bool,
+    pub c_deposition_per_land_cell_tick: f64,
+    pub n_deposition_per_land_cell_tick: f64,
+    pub p_deposition_per_land_cell_tick: f64,
+}
+
+impl Default for SafetyNetParams {
+    fn default() -> Self {
+        // 默认关闭：未显式开启就不得暗中补资源。
+        Self {
+            enabled: false,
+            c_deposition_per_land_cell_tick: 0.0,
+            n_deposition_per_land_cell_tick: 0.0,
+            p_deposition_per_land_cell_tick: 0.0,
+        }
+    }
+}
+
+impl SafetyNetParams {
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, v) in [
+            ("c_deposition_per_land_cell_tick", self.c_deposition_per_land_cell_tick),
+            ("n_deposition_per_land_cell_tick", self.n_deposition_per_land_cell_tick),
+            ("p_deposition_per_land_cell_tick", self.p_deposition_per_land_cell_tick),
+        ] {
+            if !v.is_finite() || v < 0.0 {
+                return Err(format!("安全网 {name} 必须为非负有限值，当前 {v}"));
+            }
+        }
+        if !self.enabled
+            && (self.c_deposition_per_land_cell_tick != 0.0
+                || self.n_deposition_per_land_cell_tick != 0.0
+                || self.p_deposition_per_land_cell_tick != 0.0)
+        {
+            return Err("安全网已关闭，但投放速率不为 0；请明确二选一".to_string());
+        }
+        Ok(())
+    }
+}
+
 /// 环境场：静态派生量 + 全部逐格资源池。
 ///
 /// 不包含生物体；生物体的记账在 `crate::life`。
@@ -419,6 +468,43 @@ impl EnvironmentField {
             self.detritus_energy[cell] = 0.0;
         }
         (take_c, take_n, take_p, take_energy)
+    }
+
+    /// 按安全网参数向每个陆地格的碎屑池投放背景补给。
+    ///
+    /// `detritus_energy_per_c` 为碎屑能量密度：投放的碳必须按同一密度陪送能量，
+    /// 否则分解者会把「零能量碳」同化成带结构能的活体组织，凭空造出能量。
+    ///
+    /// 返回实际投放的 `(c, n, p, energy)`，调用方必须原样登记进
+    /// `Ledger::elements.external_input` 与 `Ledger::energy.external_input`。
+    pub fn deposit_safety_net(
+        &mut self,
+        params: &SafetyNetParams,
+        detritus_energy_per_c: f64,
+    ) -> (f64, f64, f64, f64) {
+        if !params.enabled {
+            return (0.0, 0.0, 0.0, 0.0);
+        }
+        let mut land_cells = 0u64;
+        for cell in 0..self.land.len() {
+            if !self.land[cell] {
+                continue;
+            }
+            land_cells += 1;
+            self.detritus_c[cell] += params.c_deposition_per_land_cell_tick;
+            self.detritus_n[cell] += params.n_deposition_per_land_cell_tick;
+            self.detritus_p[cell] += params.p_deposition_per_land_cell_tick;
+            self.detritus_energy[cell] +=
+                params.c_deposition_per_land_cell_tick * detritus_energy_per_c;
+        }
+        let count = land_cells as f64;
+        let c = params.c_deposition_per_land_cell_tick * count;
+        (
+            c,
+            params.n_deposition_per_land_cell_tick * count,
+            params.p_deposition_per_land_cell_tick * count,
+            c * detritus_energy_per_c,
+        )
     }
 
     // ----- 全局汇总（供账本结算） -----

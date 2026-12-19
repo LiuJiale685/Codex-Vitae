@@ -5,7 +5,8 @@ use std::path::Path;
 use cv_core::{CalendarProfile, RngStreamId};
 use cv_world::geo::metrics::TerrainMetrics;
 use cv_world::report::{
-    DeterminismComparison, DeterminismReport, SnapshotReport, TimingReport, WorldReport,
+    DeterminismComparison, DeterminismReport, EcologyReport, EcologyReportInputs, SnapshotReport,
+    TimingReport, WorldReport,
 };
 use cv_world::snapshot::{self, load_snapshot};
 use cv_world::world::World;
@@ -101,23 +102,43 @@ fn cmd_run(cmd: &Command) -> Result<u8, String> {
         println!("  世界 ID      : {}", w.config().world_id);
         println!("  种子         : {}", w.config().seed);
         println!("  生成耗时     : {}", format_duration_ms(ms));
+        println!("  初始活体     : {}", w.organisms().alive_count());
         w
     };
 
     println!("  起始 Tick    : {}", world.tick());
     let initial_hash = world.full_state_hash();
+    let initial_population = world.organisms().alive_count();
+
+    // 生态模式：带 --config 或 --population 时逐 Tick 记录耗时与峰值种群。
+    let ecology_enabled = cmd.config_path.is_some() || cmd.population > 0;
+    let mut tick_samples: Vec<f64> = Vec::new();
+    let mut peak_population = initial_population;
 
     let started = std::time::Instant::now();
-    let outcome = world.advance(cmd.ticks);
+    let advanced = if ecology_enabled && cmd.perf && cmd.ticks > 0 {
+        for _ in 0..cmd.ticks {
+            let t = std::time::Instant::now();
+            world.tick_once();
+            tick_samples.push(t.elapsed().as_secs_f64() * 1000.0);
+            peak_population = peak_population.max(world.organisms().alive_count());
+        }
+        cmd.ticks
+    } else {
+        world.advance(cmd.ticks).advanced
+    };
     let simulation_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if ecology_enabled {
+        peak_population = peak_population.max(world.organisms().alive_count());
+    }
 
-    let timing = TimingReport::from_measurement(generation_ms, simulation_ms, outcome.advanced);
+    let timing = TimingReport::from_measurement(generation_ms, simulation_ms, advanced);
     let final_hash = world.full_state_hash();
     let calendar = CalendarProfile::from_tick(world.tick(), &world.config().time_profile);
 
     println!();
     println!("推进结果");
-    println!("  推进 Tick    : {}", thousands(outcome.advanced));
+    println!("  推进 Tick    : {}", thousands(advanced));
     println!("  当前 Tick    : {}", thousands(world.tick()));
     println!("  仿真耗时     : {}", format_duration_ms(simulation_ms));
     println!(
@@ -179,6 +200,26 @@ fn cmd_run(cmd: &Command) -> Result<u8, String> {
         print_checks(&metrics, cmd.quiet);
     }
 
+    // Stage 1 生态摘要与门禁：只有真正跑了生态（配置或播种）才输出。
+    let ecology_report = if ecology_enabled {
+        let (p50, p95) = percentile_pair(&mut tick_samples);
+        let inputs = EcologyReportInputs {
+            ticks: advanced,
+            crashed: false,
+            initial_population: initial_population as u32,
+            peak_population,
+            load_population: cmd.load_population as usize,
+            ticks_per_second: timing.ticks_per_second,
+            p50_tick_ms: p50,
+            p95_tick_ms: p95,
+        };
+        let report = world.ecology_report(&inputs);
+        print_ecology_summary(&report, cmd.perf);
+        Some(report)
+    } else {
+        None
+    };
+
     if let Some(report_path) = &cmd.report {
         let report = WorldReport::from_world_with(
             &world,
@@ -186,6 +227,10 @@ fn cmd_run(cmd: &Command) -> Result<u8, String> {
             Some(determinism),
             snapshot_report,
         );
+        let report = match ecology_report {
+            Some(ecology) => report.with_ecology(ecology),
+            None => report,
+        };
         write_report(report_path, &report)?;
         println!();
         println!("报告已导出   : {}", report_path.display());
@@ -458,6 +503,112 @@ fn exit_code(checks_passed: bool) -> u8 {
         0
     } else {
         1
+    }
+}
+
+/// 从逐 Tick 采样计算 (p50, p95)。样本为空时返回 (0, 0)。
+///
+/// 采用最近秩法（nearest-rank），不插值：报告里的数字就是真实观测到的一次耗时。
+fn percentile_pair(samples: &mut [f64]) -> (f64, f64) {
+    if samples.is_empty() {
+        return (0.0, 0.0);
+    }
+    samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let pick = |q: f64| -> f64 {
+        let n = samples.len();
+        let rank = ((q * n as f64).ceil() as usize).clamp(1, n);
+        samples[rank - 1]
+    };
+    (pick(0.50), pick(0.95))
+}
+
+fn print_ecology_summary(report: &EcologyReport, perf: bool) {
+    let p = &report.population;
+    println!();
+    println!("生态状态");
+    println!(
+        "  活体         : {}（生产者 {} / 消费者 {} / 分解者 {}）",
+        thousands(p.alive as u64),
+        p.producers,
+        p.consumers,
+        p.decomposers
+    );
+    println!(
+        "  活体元素     : C {:.3} / N {:.3} / P {:.3}",
+        p.organism_elements[0], p.organism_elements[1], p.organism_elements[2]
+    );
+    println!(
+        "  活体能量     : 储备 {:.3} / 结构 {:.3}",
+        p.organism_energy_reserve, p.organism_structural_energy
+    );
+    println!(
+        "  出生         : 有性 {} / 无性 {}",
+        p.sexual_births, p.asexual_births
+    );
+
+    let e = &report.environment_pools;
+    println!(
+        "  资源池       : 大气 CO2-C {:.3} / 可利用 N {:.3} / P {:.3}",
+        e.atmosphere_co2_c, e.available_n, e.available_p
+    );
+    println!(
+        "  碎屑池       : C {:.3} / N {:.3} / P {:.3} / 能量 {:.3}",
+        e.detritus_c, e.detritus_n, e.detritus_p, e.detritus_energy
+    );
+
+    let l = &report.ledger;
+    println!("  账本相对残差（阈值 {:.0e}）", l.threshold);
+    for (name, r) in [
+        ("能量 E", &l.energy),
+        ("碳   C", &l.carbon),
+        ("氮   N", &l.nitrogen),
+        ("磷   P", &l.phosphorus),
+    ] {
+        println!(
+            "    {} : {:.3e}（残差 {:.6e}，外部输入 {:.3}）",
+            name, r.relative_residual, r.residual, r.external_input
+        );
+    }
+    println!(
+        "  负池事件     : {}（LEDGER-006 要求 0）",
+        l.negative_pool_events
+    );
+    println!(
+        "  超阈 Tick    : {}（{}）",
+        l.violation_ticks.len(),
+        if l.violation_ticks.is_empty() {
+            "无".to_string()
+        } else {
+            l.violation_ticks
+                .iter()
+                .take(8)
+                .map(|t| t.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    );
+
+    let a = &report.archive;
+    println!(
+        "  档案         : 出生 {} / 死亡 {} / 亲子边 {} / 未解析亲代 {} / 最大世代 {}",
+        a.births, a.deaths, a.parent_child_edges, a.unresolved_parents, a.max_generation_observed
+    );
+    let ev = &report.events;
+    println!(
+        "  事件         : 记录 {} / 保留 {}/{}",
+        ev.total_recorded, ev.retained, ev.max_events
+    );
+
+    println!("  Stage 1 门禁");
+    for gate in &report.gates {
+        let mark = if gate.passed { "PASS" } else { "FAIL" };
+        println!(
+            "    [{}] {} {} — 实测 {}（{}）",
+            mark, gate.id, gate.name, gate.observed, gate.threshold
+        );
+    }
+    if perf {
+        println!("  （p50/p95 见报告 ecology.gates 与 timing 段）");
     }
 }
 

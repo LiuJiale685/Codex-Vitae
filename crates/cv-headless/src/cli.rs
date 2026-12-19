@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use cv_core::WorldGenerationStyle;
 
 pub const USAGE: &str = "\
-Codex Vitae Headless CLI（Stage 0）
+Codex Vitae Headless CLI（Stage 1）
 
 用法:
   codex-vitae <子命令> [选项]
@@ -25,6 +25,10 @@ Codex Vitae Headless CLI（Stage 0）
 通用选项:
   --seed <u64>                世界种子（默认 12345）
   --ticks <u64>               推进/对照的 Tick 数（默认 0）
+  --config <path>             读取 Stage 1 基线配置（如 config/stage1_baseline.json）
+  --population <u32>          初始生态个体数（POP-002，默认 0 = 不播种）
+  --load-population <u32>     额外播种压测个体数（POP-001，默认 0）
+  --perf                      逐 Tick 计时，报告中给出 p50/p95
   --snapshot-out <path>       生成的快照保存路径
   --load <path>               加载已有快照作为起点
   --report <path>             报告输出路径（默认标准输出）
@@ -38,6 +42,10 @@ Codex Vitae Headless CLI（Stage 0）
   --quiet                     只输出关键摘要
   --headless                  兼容参数，等同于默认无 UI 模式
   -h, --help                  显示帮助
+
+Stage 1 生态模式示例:
+  codex-vitae run --config config/stage1_baseline.json --ticks 1000 \\
+      --population 500 --perf --report reports/stage-1/run.json
 
 退出码:
   0  成功且全部检查通过
@@ -80,6 +88,14 @@ pub struct Command {
     pub land_ratio: f64,
     pub relief: f64,
     pub quiet: bool,
+    /// Stage 1 基线配置路径（`config/stage1_baseline.json`）。
+    pub config_path: Option<PathBuf>,
+    /// 初始生态个体数（POP-002）。
+    pub population: u32,
+    /// 额外压测个体数（POP-001）。
+    pub load_population: u32,
+    /// 是否逐 Tick 计时。
+    pub perf: bool,
 }
 
 impl Default for Command {
@@ -98,6 +114,10 @@ impl Default for Command {
             land_ratio: 0.45,
             relief: 1.0,
             quiet: false,
+            config_path: None,
+            population: 0,
+            load_population: 0,
+            perf: false,
         }
     }
 }
@@ -204,6 +224,26 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                     .parse::<f64>()
                     .map_err(|e| format!("--relief 不是合法浮点数: {e}"))?;
                 idx += 2;
+            }
+            "--config" => {
+                cmd.config_path = Some(PathBuf::from(parse_value(args, idx, "--config")?));
+                idx += 2;
+            }
+            "--population" => {
+                cmd.population = parse_value(args, idx, "--population")?
+                    .parse::<u32>()
+                    .map_err(|e| format!("--population 不是合法 u32: {e}"))?;
+                idx += 2;
+            }
+            "--load-population" => {
+                cmd.load_population = parse_value(args, idx, "--load-population")?
+                    .parse::<u32>()
+                    .map_err(|e| format!("--load-population 不是合法 u32: {e}"))?;
+                idx += 2;
+            }
+            "--perf" => {
+                cmd.perf = true;
+                idx += 1;
             }
             other => {
                 return Err(format!("未知参数 `{other}`"));

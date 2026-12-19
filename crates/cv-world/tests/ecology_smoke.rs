@@ -8,12 +8,8 @@ fn seeded_world(seed: u64, population: u32) -> World {
     config.map_width = 128;
     config.map_height = 128;
     config.bounds = cv_core::config::WorldBounds::from_grid(128, 128, 10.0);
-    World::build(WorldBuildOptions {
-        config,
-        probe_count: 0,
-        initial_population: population,
-    })
-    .expect("世界构建失败")
+    World::build(WorldBuildOptions::new(config).with_initial_population(population))
+        .expect("世界构建失败")
 }
 
 #[test]

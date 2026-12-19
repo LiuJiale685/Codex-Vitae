@@ -94,8 +94,20 @@ pub fn process_decomposers(
             env.take_detritus(cell, fraction, dec.min_detritus_mass);
 
         let assimilated;
+        let take_energy_used;
         if take_c > 0.0 {
-            assimilated = take_c * dec.assimilation_efficiency;
+            // 同化受能量约束：碎屑能量密度低于活体，若按碳量全额同化，
+            // 就会用 35 单位能量造出 50 单位结构能，凭空多出 15 单位（能量账会立刻失衡）。
+            // 因此同化碳量必须再被 `take_energy / living_biomass` 夹住，
+            // 超出部分与未同化部分一起矿化回大气。
+            let by_carbon = take_c * dec.assimilation_efficiency;
+            let by_energy = if density.living_biomass > 0.0 {
+                take_energy / density.living_biomass
+            } else {
+                0.0
+            };
+            assimilated = by_carbon.min(by_energy).max(0.0);
+            take_energy_used = assimilated * density.living_biomass;
             let mineralized = take_c - assimilated;
             stats.ingested_carbon += take_c;
             stats.assimilated_carbon += assimilated;
@@ -119,10 +131,9 @@ pub fn process_decomposers(
             env.release_atmosphere_c(mineralized);
             stats.fed += 1;
 
-            // 能量：碎屑能量 − 同化结构能 = 余量。余量全部用于维持代谢或化为热，
-            // 不存在「既不进组织也不耗散」的去处，故全数记入耗散。
-            let structural = assimilated * density.living_biomass;
-            let available_energy = (take_energy - structural).max(0.0);
+            // 能量：取走的碎屑能量 − 同化出去的结构能 = 余量。
+            // 余量全部用于维持代谢或化为热，不存在「既不进组织也不耗散」的去处。
+            let available_energy = (take_energy - take_energy_used).max(0.0);
             let demand = maintenance_e * mass_scale;
             let from_reserve = (demand - available_energy).max(0.0).min({
                 population.get(id).map(|o| o.energy_reserve).unwrap_or(0.0)

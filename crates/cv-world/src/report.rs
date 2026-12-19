@@ -127,10 +127,170 @@ pub struct WorldReport {
     pub timing: Option<TimingReport>,
     pub determinism: Option<DeterminismReport>,
 
+    /// Stage 1 生态报告（个体、功能群、资源池、账本残差、档案、事件）。
+    /// `None` 表示本次运行未播种（Stage 0 语义）。
+    pub ecology: Option<EcologyReport>,
+
     /// 本阶段能力的真实状态。
     pub capabilities: Vec<CapabilityStatus>,
     /// 已知问题与待决策项。
     pub open_issues: Vec<String>,
+}
+
+/// 装配生态报告所需的本次运行实测输入。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EcologyReportInputs {
+    pub ticks: u64,
+    pub crashed: bool,
+    pub initial_population: u32,
+    /// 运行过程中观测到的峰值活体数。
+    pub peak_population: usize,
+    /// 额外压测负载（未压测时为 0）。
+    pub load_population: usize,
+    pub ticks_per_second: f64,
+    pub p50_tick_ms: f64,
+    pub p95_tick_ms: f64,
+}
+
+impl Default for EcologyReportInputs {
+    fn default() -> Self {
+        Self {
+            ticks: 0,
+            crashed: false,
+            initial_population: 0,
+            peak_population: 0,
+            load_population: 0,
+            ticks_per_second: 0.0,
+            p50_tick_ms: 0.0,
+            p95_tick_ms: 0.0,
+        }
+    }
+}
+
+/// Stage 1 生态报告。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EcologyReport {
+    /// 种群总量与功能群分解。
+    pub population: PopulationReport,
+    /// 环境资源池现值。
+    pub environment_pools: EnvironmentPoolReport,
+    /// 账本结算（含四类相对残差）。
+    pub ledger: LedgerReport,
+    /// 个体档案与谱系。
+    pub archive: ArchiveReport,
+    /// 事件日志统计。
+    pub events: EventReport,
+    /// 已实测的 Stage 1 门禁。
+    pub gates: Vec<GateReport>,
+}
+
+/// 种群统计。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PopulationReport {
+    pub alive: usize,
+    pub producers: usize,
+    pub consumers: usize,
+    pub decomposers: usize,
+    /// 活体元素总量（C/N/P，干物质口径）。
+    pub organism_elements: [f64; 3],
+    pub organism_energy_reserve: f64,
+    pub organism_structural_energy: f64,
+    /// 有性与无性繁殖路径各自的成功次数（按档案出生记录统计）。
+    pub sexual_births: u64,
+    pub asexual_births: u64,
+}
+
+/// 环境资源池。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvironmentPoolReport {
+    pub atmosphere_co2_c: f64,
+    pub available_n: f64,
+    pub available_p: f64,
+    pub detritus_c: f64,
+    pub detritus_n: f64,
+    pub detritus_p: f64,
+    pub detritus_energy: f64,
+    /// 静态派生场的指纹（温度/光照/水分/陆地掩膜）。
+    pub static_field_hash: String,
+    /// 资源池指纹。
+    pub pools_hash: String,
+}
+
+/// 账本结算报告。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LedgerReport {
+    pub energy: ResidualReport,
+    pub carbon: ResidualReport,
+    pub nitrogen: ResidualReport,
+    pub phosphorus: ResidualReport,
+    /// 任一资源池跌破 0 的累计次数（LEDGER-006，必须为 0）。
+    pub negative_pool_events: u64,
+    /// 相对残差超阈值的 Tick 列表（应为空）。
+    pub violation_ticks: Vec<u64>,
+    pub threshold: f64,
+    /// 是否全部达标。
+    pub passed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResidualReport {
+    pub initial: f64,
+    pub current: f64,
+    pub dissipation: f64,
+    pub external_input: f64,
+    pub residual: f64,
+    pub relative_residual: f64,
+}
+
+impl ResidualReport {
+    pub fn from_account(a: &crate::ledger::AccountBalance) -> Self {
+        Self {
+            initial: a.initial,
+            current: a.current,
+            dissipation: a.dissipation,
+            external_input: a.external_input,
+            residual: a.residual,
+            relative_residual: a.relative_residual,
+        }
+    }
+}
+
+/// 档案与谱系统计。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArchiveReport {
+    pub births: u64,
+    pub deaths: u64,
+    pub parent_child_edges: u64,
+    pub unresolved_parents: u64,
+    pub max_generation_observed: u32,
+    pub state_hash: String,
+}
+
+/// 事件统计。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventReport {
+    pub total_recorded: u64,
+    pub retained: usize,
+    pub max_events: usize,
+    pub counts: Vec<EventCountReport>,
+    pub sequence_hash: String,
+    pub state_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventCountReport {
+    pub kind: String,
+    pub count: u64,
+}
+
+/// 单项门禁的实测结论。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GateReport {
+    pub id: String,
+    pub name: String,
+    pub passed: bool,
+    pub observed: String,
+    pub threshold: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -332,9 +492,16 @@ impl WorldReport {
             snapshot,
             timing,
             determinism,
+            ecology: None,
             capabilities: capability_status(),
             open_issues: open_issues(),
         }
+    }
+
+    /// 附上 Stage 1 生态报告。
+    pub fn with_ecology(mut self, ecology: EcologyReport) -> Self {
+        self.ecology = Some(ecology);
+        self
     }
 
     pub fn to_json_pretty(&self) -> String {

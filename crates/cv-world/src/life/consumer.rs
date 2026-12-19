@@ -59,6 +59,15 @@ fn is_prey(predator: OrganismId, candidate: &super::Organism) -> bool {
         )
 }
 
+/// 是否是可被摄食的对象（不含「非自身」判定，供每 Tick 的猎物集合使用）。
+fn is_prey_id(candidate: &super::Organism) -> bool {
+    candidate.is_alive()
+        && matches!(
+            candidate.trophic_mode(),
+            TrophicMode::Producer | TrophicMode::Decomposer
+        )
+}
+
 /// 执行消费者阶段。
 ///
 /// 顺序：先按 ID 升序移动（更新空间索引），再按 ID 升序摄食。
@@ -72,6 +81,15 @@ pub fn process_consumers(
     allometry: &AllometryCoefficients,
 ) -> ConsumerStats {
     let mut stats = ConsumerStats::default();
+
+    // 猎物集合：每 Tick 只构建一次，避免每次候选判定都回查种群表。
+    // 死亡阶段在生命阶段之后执行，因此本 Tick 内该集合始终有效。
+    // 只做成员判定、不迭代，因此不引入任何顺序不确定性。
+    let prey_ids: std::collections::HashSet<u64> = population
+        .iter()
+        .filter(|o| is_prey_id(o))
+        .map(|o| o.id.raw())
+        .collect();
 
     // ---- 第一段：移动 ----
     let movers: Vec<OrganismId> = population
@@ -92,23 +110,15 @@ pub fn process_consumers(
         if perception <= 0.0 {
             continue;
         }
-        // 找到感知半径内最近的猎物。
-        let target = spatial
-            .query_radius(organism.x, organism.y, perception)
-            .into_iter()
-            .filter_map(|entry| {
-                let candidate = population.get(entry.id)?;
-                if is_prey(id, candidate) {
-                    Some((entry.x, entry.y))
-                } else {
-                    None
-                }
-            })
-            .next();
-
-        let Some((tx, ty)) = target else {
+        // 找到感知半径内最近的猎物（不分配结果集，直接取最近满足者）。
+        let target =
+            spatial.nearest_where(organism.x, organism.y, perception, |prey_id| {
+                prey_ids.contains(&prey_id.raw())
+            });
+        let Some(target) = target else {
             continue;
         };
+        let (tx, ty) = (target.x, target.y);
 
         let dx = tx - organism.x;
         let dy = ty - organism.y;
@@ -190,16 +200,10 @@ pub fn process_consumers(
         };
 
         let prey_id = spatial
-            .query_radius(px, py, perception)
-            .into_iter()
-            .filter(|entry| {
-                population
-                    .get(entry.id)
-                    .map(|c| is_prey(id, c))
-                    .unwrap_or(false)
+            .nearest_where(px, py, perception, |candidate_id| {
+                prey_ids.contains(&candidate_id.raw())
             })
-            .map(|entry| entry.id)
-            .next();
+            .map(|e| e.id);
 
         let Some(prey_id) = prey_id else {
             // 未进食：只付维持代谢。
@@ -266,33 +270,48 @@ pub fn process_consumers(
             debug_assert!(false, "摄食位置无法映射到环境格");
         }
 
-        // 同化部分进入自身组织。
-        let Some(predator) = population.get_mut(id) else {
-            continue;
-        };
-        let gained = stoich.elements_of_carbon(assimilated);
-        predator.element_c += gained.c;
-        predator.element_n += gained.n;
-        predator.element_p += gained.p;
-        predator.sync_derived(stoich, allometry);
-        stats.ingested_carbon += ingest_c;
-        stats.fed += 1;
-
-        // 维持代谢。
-        let cell = env.cell_of_world(predator.x, predator.y);
+        // ---- 同化后的能量 / 碳联合结算 ----
+        //
+        // 消费者必须能把同化能量存进储备，否则储备只出不进，几十 Tick 内
+        // 被移动与维持代谢耗尽（5,000 个体压测中消费者 1,500 → 0）。
+        //
+        // 但储备能量**不计入**活体组织量（`total_elements` 只统计
+        // `element_c/n/p`），因此每把 1 单位能量转进储备，其对应碳必须按
+        // 呼吸离开生物体组织（退回大气与可利用池），否则碳账会凭空少算。
+        // 能量账则因「转出碳 × 活体能量密度 = 转入储备能量」而自动闭合。
+        //
+        // 分配顺序：
+        //   1. 维持代谢（环境因子缩放）由同化能量支付，不足部分由储备补；
+        //   2. 余量先补储备，超出上限的部分直接耗散；
+        //   3. 其余同化碳转为结构生长。
+        let assimilated_energy = assimilated * density.living_biomass;
+        let cell = env.cell_of_world(px, py);
         let (temperature, moisture) = match cell {
             Some(c) => (env.temperature_at(c), env.moisture_at(c)),
             None => (1.0, 0.5),
         };
-        let env_factor = super::environment_factor(&predator.genome, temperature, moisture);
-        let demand = predator.phenotype.maintenance_e
-            * predator.mass_scale().max(0.0)
-            * env_factor;
-        let respired = demand.min(predator.energy_reserve).max(0.0);
-        predator.energy_reserve -= respired;
-        ledger.energy.record_dissipation(respired);
-        stats.respired_energy += respired;
-        if respired + 1e-15 < demand {
+        let (genome_factor, base_demand) = population
+            .get(id)
+            .map(|o| {
+                (
+                    super::environment_factor(&o.genome, temperature, moisture),
+                    o.phenotype.maintenance_e * o.mass_scale().max(0.0),
+                )
+            })
+            .unwrap_or((1.0, 0.0));
+        let demand = base_demand * genome_factor;
+
+        let Some(predator) = population.get_mut(id) else {
+            continue;
+        };
+        // 1) 维持代谢：优先由同化能量支付，不足部分由储备补。
+        let from_food = demand.min(assimilated_energy).max(0.0);
+        let shortfall = (demand - from_food).max(0.0);
+        let from_reserve = shortfall.min(predator.energy_reserve).max(0.0);
+        predator.energy_reserve -= from_reserve;
+        ledger.energy.record_dissipation(from_food + from_reserve);
+        stats.respired_energy += from_food + from_reserve;
+        if from_reserve + 1e-15 < shortfall {
             predator.health =
                 (predator.health - params.mortality.starvation_health_loss_per_tick).max(0.0);
             stats.starved += 1;
@@ -300,6 +319,37 @@ pub fn process_consumers(
             predator.health =
                 (predator.health + params.mortality.health_recovery_per_tick).min(1.0);
         }
+
+        // 2) 余量补储备，溢出真实耗散。
+        let rest = (assimilated_energy - from_food).max(0.0);
+        let overflow =
+            predator.add_energy_reserve(rest, params.reserve.max_fraction_of_maintenance);
+        let to_reserve = rest - overflow;
+        ledger.energy.record_dissipation(overflow);
+
+        // 3) 呼吸离体碳 = 为维持支付的 + 转入储备的 + 溢出的（全部折回碳量）。
+        let respired_c = if density.living_biomass > 0.0 {
+            ((from_food + to_reserve + overflow) / density.living_biomass).min(assimilated)
+        } else {
+            0.0
+        };
+        if respired_c > 0.0 {
+            if let Some(c) = env.cell_of_world(px, py) {
+                env.release_atmosphere_c(respired_c);
+                env.add_available_n(c, respired_c * stoich.n_per_c);
+                env.add_available_p(c, respired_c * stoich.p_per_c);
+            }
+        }
+
+        // 4) 剩余碳转为结构生长（结构能与这部分能量等值）。
+        let growth_c = (assimilated - respired_c).max(0.0);
+        let gained = stoich.elements_of_carbon(growth_c);
+        predator.element_c += gained.c;
+        predator.element_n += gained.n;
+        predator.element_p += gained.p;
+        predator.sync_derived(stoich, allometry);
+        stats.ingested_carbon += ingest_c;
+        stats.fed += 1;
     }
 
     stats

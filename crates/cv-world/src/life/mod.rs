@@ -634,6 +634,11 @@ impl Population {
         self.organisms.len()
     }
 
+    /// 活体数量（`len()` 包含已死亡但仍留在集合中的个体，统计一律用这个）。
+    pub fn alive_count(&self) -> usize {
+        self.organisms.values().filter(|o| o.is_alive()).count()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.organisms.is_empty()
     }
@@ -651,12 +656,12 @@ impl Population {
         self.organisms.values().map(|o| o.id).collect()
     }
 
-    /// 各类功能群计数。
+    /// 各类功能群计数（只计活体）。
     pub fn counts_by_trophic_mode(&self) -> (usize, usize, usize) {
         let mut p = 0;
         let mut c = 0;
         let mut d = 0;
-        for o in self.organisms.values() {
+        for o in self.organisms.values().filter(|o| o.is_alive()) {
             match o.trophic_mode() {
                 TrophicMode::Producer => p += 1,
                 TrophicMode::Consumer => c += 1,

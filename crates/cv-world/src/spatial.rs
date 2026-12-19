@@ -33,9 +33,19 @@ pub struct SpatialHash {
     max_x: f64,
     max_y: f64,
     /// cell bucket → 条目集合（按 ID 排序）。
-    buckets: BTreeMap<(i32, i32), BTreeSet<(u64, u64)>>,
-    /// ID → 条目（用于更新/移除）。
+    ///
+    /// 每个条目存 `(id, x.to_bits(), y.to_bits())`：桶内自带坐标，
+    /// 邻域扫描不必再回到 `entries` 做一次 `BTreeMap` 查找。
+    /// 5,000 个体压测中单 Tick 有数百万次候选扫描，这次查找是主要热点。
+    buckets: BTreeMap<(i32, i32), BTreeSet<(u64, u64, u64)>>,
+    /// ID → 条目（用于更新/移除/按 ID 查询）。
     entries: BTreeMap<u64, SpatialEntry>,
+}
+
+/// 桶内条目键：`(id, x.to_bits(), y.to_bits())`，按字典序即按 ID 升序。
+#[inline]
+fn bucket_key(id: u64, x: f64, y: f64) -> (u64, u64, u64) {
+    (id, x.to_bits(), y.to_bits())
 }
 
 impl SpatialHash {
@@ -97,7 +107,7 @@ impl SpatialHash {
         if let Some(old) = self.entries.remove(&id.raw()) {
             let key = self.bucket_key(old.x, old.y);
             if let Some(set) = self.buckets.get_mut(&key) {
-                set.remove(&(id.raw(), old.x.to_bits() as u64 ^ old.y.to_bits().rotate_left(1)));
+                set.remove(&bucket_key(id.raw(), old.x, old.y));
                 if set.is_empty() {
                     self.buckets.remove(&key);
                 }
@@ -108,7 +118,7 @@ impl SpatialHash {
         self.buckets
             .entry(key)
             .or_default()
-            .insert((id.raw(), x.to_bits() as u64 ^ y.to_bits().rotate_left(1)));
+            .insert(bucket_key(id.raw(), x, y));
         self.entries.insert(id.raw(), entry);
         Ok(())
     }
@@ -128,7 +138,7 @@ impl SpatialHash {
         };
         let key = self.bucket_key(old.x, old.y);
         if let Some(set) = self.buckets.get_mut(&key) {
-            set.remove(&(id.raw(), old.x.to_bits() as u64 ^ old.y.to_bits().rotate_left(1)));
+            set.remove(&bucket_key(id.raw(), old.x, old.y));
             if set.is_empty() {
                 self.buckets.remove(&key);
             }
@@ -169,7 +179,7 @@ impl SpatialHash {
         for bx in min_key.0..=max_key.0 {
             for by in min_key.1..=max_key.1 {
                 if let Some(set) = self.buckets.get(&(bx, by)) {
-                    for (raw, _) in set.iter() {
+                    for (raw, _, _) in set.iter() {
                         ids.push(*raw);
                     }
                 }
@@ -207,6 +217,51 @@ impl SpatialHash {
     /// 最近邻查询（半径上限内）。距离相同取 ID 小者。
     pub fn nearest(&self, x: f64, y: f64, max_radius: f64) -> Option<SpatialEntry> {
         self.query_radius(x, y, max_radius).into_iter().next()
+    }
+
+    /// 半径内满足谓词的最近条目，**不分配结果集、不做排序**。
+    ///
+    /// 语义与「`query_radius(...)` 后按 `(距离, ID)` 取首个满足谓词的条目」完全一致：
+    /// 桶内条目按 ID 升序迭代，只在距离**严格更小**时替换，因此距离相同时
+    /// 保留 ID 较小者。坐标直接来自桶内条目，不再回查 `entries`。
+    /// 供消费者每 Tick 的猎物搜索使用——`query_radius` 的两次排序在
+    /// 5,000 个体压测中是主要热点。
+    pub fn nearest_where<F>(&self, x: f64, y: f64, radius: f64, mut pred: F) -> Option<SpatialEntry>
+    where
+        F: FnMut(OrganismId) -> bool,
+    {
+        if radius < 0.0 || !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let r2 = radius * radius;
+        let min_key = self.bucket_key(x - radius, y - radius);
+        let max_key = self.bucket_key(x + radius, y + radius);
+        let mut best: Option<(f64, SpatialEntry)> = None;
+        for bx in min_key.0..=max_key.0 {
+            for by in min_key.1..=max_key.1 {
+                let Some(set) = self.buckets.get(&(bx, by)) else {
+                    continue;
+                };
+                for (raw, xb, yb) in set.iter() {
+                    let ex = f64::from_bits(*xb);
+                    let ey = f64::from_bits(*yb);
+                    let dx = ex - x;
+                    let dy = ey - y;
+                    let d2 = dx * dx + dy * dy;
+                    if d2 > r2 {
+                        continue;
+                    }
+                    let id = OrganismId::from_raw(*raw);
+                    if !pred(id) {
+                        continue;
+                    }
+                    if best.map_or(true, |(bd, _)| d2 < bd) {
+                        best = Some((d2, SpatialEntry { id, x: ex, y: ey }));
+                    }
+                }
+            }
+        }
+        best.map(|(_, e)| e)
     }
 
     /// k 近邻（半径上限内），按 `(距离, ID)` 升序。
