@@ -10,6 +10,7 @@ pub mod geo;
 pub mod ledger;
 pub mod life;
 pub mod report;
+pub mod reproduction;
 pub mod scheduler;
 pub mod snapshot;
 pub mod spatial;

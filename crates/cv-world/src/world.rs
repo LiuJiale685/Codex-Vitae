@@ -24,6 +24,7 @@ use crate::ledger::{ElementTotals, Ledger, LedgerBalance};
 use crate::life::{
     consumer, decomposer, mortality, producer, EcologyParams, Organism, Population,
 };
+use crate::reproduction::{self, BirthRecord, ReproductionParams, ReproductionStats};
 use crate::scheduler::{AdvanceOutcome, TickPhase, TickScheduler};
 use crate::spatial::{SpatialEntry, SpatialHash};
 
@@ -73,6 +74,12 @@ pub struct World {
     ecology: EcologyParams,
     /// 异速系数。
     allometry: AllometryCoefficients,
+    /// 繁殖参数。
+    reproduction: ReproductionParams,
+    /// 本 Tick 的繁殖统计（供报告读取）。
+    last_reproduction: Option<ReproductionStats>,
+    /// 累计出生记录（Stage 1 只保留最近若干，完整档案在 `archive` 中）。
+    recent_births: Vec<BirthRecord>,
     /// 每个 Tick 结算的账本快照，用于实时监测与验收。
     last_balance: Option<LedgerBalance>,
     /// 最近一次账本相对残差超阈值的 Tick（应为空）。
@@ -112,6 +119,9 @@ impl WorldBuildOptions {
 }
 
 const MAX_RECENT_TICKS: usize = 256;
+
+/// 跨 Tick 保留的出生记录上限。Stage 1 只做有界摘要，完整谱系在 `archive`。
+const MAX_RECENT_BIRTHS: usize = 4096;
 
 /// 初始大气碳库（碳质量单位）。全部外部碳输入只有一个来源：大气。
 const DEFAULT_ATMOSPHERE_CO2_C: f64 = 1_000_000.0;
@@ -168,6 +178,9 @@ impl World {
             ledger,
             ecology,
             allometry,
+            reproduction: ReproductionParams::default(),
+            last_reproduction: None,
+            recent_births: Vec::new(),
             last_balance: None,
             ledger_violations: Vec::new(),
             rollup_chain: INITIAL_ROLLUP,
@@ -224,6 +237,9 @@ impl World {
             ledger: Ledger::new(ElementTotals::new(0.0, 0.0, 0.0), 0.0),
             ecology: EcologyParams::default(),
             allometry: AllometryCoefficients::default(),
+            reproduction: ReproductionParams::default(),
+            last_reproduction: None,
+            recent_births: Vec::new(),
             last_balance: None,
             ledger_violations: Vec::new(),
             rollup_chain: INITIAL_ROLLUP,
@@ -310,6 +326,19 @@ impl World {
 
     pub fn last_balance(&self) -> Option<&LedgerBalance> {
         self.last_balance.as_ref()
+    }
+
+    pub fn reproduction_params(&self) -> &ReproductionParams {
+        &self.reproduction
+    }
+
+    pub fn last_reproduction(&self) -> Option<&ReproductionStats> {
+        self.last_reproduction.as_ref()
+    }
+
+    /// 最近出生的后代记录（上限 `MAX_RECENT_BIRTHS`，跨 Tick 保留）。
+    pub fn recent_births(&self) -> &[BirthRecord] {
+        &self.recent_births
     }
 
     /// 账本相对残差曾超阈值的 Tick 列表（应为空）。
@@ -593,6 +622,31 @@ impl World {
             &self.allometry,
         )
         .processed as u32;
+
+        // 繁殖：在死亡阶段之前，让新个体本 Tick 尚不参与摄食/繁殖判定。
+        let time = self.config.time_profile.clone();
+        let (repro_stats, births) = reproduction::process_reproduction(
+            &mut self.organisms,
+            &mut self.spatial,
+            &mut self.allocator,
+            self.rng.stream_mut(RngStreamId::Reproduction),
+            &self.environment,
+            &mut self.ledger,
+            &self.reproduction,
+            &self.ecology,
+            &self.allometry,
+            &time,
+            self.tick,
+        );
+        changes += repro_stats.offspring_count as u32;
+        if self.recent_births.len() + births.len() > MAX_RECENT_BIRTHS {
+            let overflow = self.recent_births.len() + births.len() - MAX_RECENT_BIRTHS;
+            let drop_n = overflow.min(self.recent_births.len());
+            self.recent_births.drain(0..drop_n);
+        }
+        self.recent_births.extend(births);
+        self.last_reproduction = Some(repro_stats);
+
         let (mortality_stats, _events) = mortality::process_mortality(
             &mut self.organisms,
             &mut self.environment,

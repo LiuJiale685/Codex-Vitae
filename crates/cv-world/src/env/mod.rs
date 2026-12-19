@@ -187,6 +187,8 @@ pub struct EnvironmentField {
     detritus_n: Vec<f64>,
     detritus_p: Vec<f64>,
     detritus_energy: Vec<f64>,
+    /// 逐格是否陆地。用于繁殖落点与个体出生位置校验。
+    land: Vec<bool>,
 }
 
 impl EnvironmentField {
@@ -216,6 +218,7 @@ impl EnvironmentField {
         let mut detritus_n = vec![0.0f64; n];
         let mut detritus_p = vec![0.0f64; n];
         let mut detritus_energy = vec![0.0f64; n];
+        let mut land = vec![false; n];
 
         for y in 0..height {
             // 归一化纬度项：0 = 赤道，1 = 极地。
@@ -233,6 +236,7 @@ impl EnvironmentField {
                 moisture[index] = params.moisture.for_terrain(terrain);
 
                 if geography.land_mask[index] {
+                    land[index] = true;
                     available_n[index] = initial.available_n_per_land_cell;
                     available_p[index] = initial.available_p_per_land_cell;
                     detritus_c[index] = initial.detritus_c_per_land_cell;
@@ -257,6 +261,7 @@ impl EnvironmentField {
             detritus_n,
             detritus_p,
             detritus_energy,
+            land,
         })
     }
 
@@ -513,6 +518,7 @@ impl EnvironmentField {
         detritus_n: Vec<f64>,
         detritus_p: Vec<f64>,
         detritus_energy: Vec<f64>,
+        land: Vec<bool>,
     ) -> Result<Self, String> {
         let n = width as usize * height as usize;
         let lengths = [
@@ -525,6 +531,7 @@ impl EnvironmentField {
             detritus_n.len(),
             detritus_p.len(),
             detritus_energy.len(),
+            land.len(),
         ];
         if lengths.iter().any(|l| *l != n) {
             return Err(format!(
@@ -545,8 +552,14 @@ impl EnvironmentField {
             detritus_n,
             detritus_p,
             detritus_energy,
+            land,
         };
         Ok(field)
+    }
+
+    /// 某格是否为陆地。
+    pub fn is_land_cell(&self, cell: usize) -> bool {
+        self.land.get(cell).copied().unwrap_or(false)
     }
 
     /// 静态派生量（温度/光照/水分）的指纹，用于状态哈希。
