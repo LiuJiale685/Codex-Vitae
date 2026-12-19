@@ -11,9 +11,11 @@
 
 mod cli;
 mod commands;
-mod config;
 mod export;
 mod util;
+
+// 配置解析已迁到 `cv-config`（ADR-0024）：Headless 与桌面应用共用同一份解析器。
+use cv_config as config;
 
 use std::process::ExitCode;
 

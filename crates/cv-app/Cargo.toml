@@ -1,0 +1,23 @@
+[package]
+name = "cv-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Codex Vitae 桌面应用（Tauri 2 壳：只做 IPC 适配，不含业务逻辑）"
+
+[[bin]]
+name = "codex-vitae-ui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+cv-config = { workspace = true }
+cv-world = { workspace = true }
+cv-bridge = { workspace = true }
+cv-runtime = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tauri = { version = "2", features = [] }

@@ -1,0 +1,15 @@
+[package]
+name = "cv-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "引擎线程、双缓冲发布、命令队列与实测指标（不含任何 Tauri 依赖）"
+
+[dependencies]
+cv-core = { workspace = true }
+cv-world = { workspace = true }
+cv-config = { workspace = true }
+cv-bridge = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -3,7 +3,11 @@ resolver = "2"
 members = [
     "crates/cv-core",
     "crates/cv-world",
+    "crates/cv-config",
+    "crates/cv-bridge",
+    "crates/cv-runtime",
     "crates/cv-headless",
+    "crates/cv-app",
 ]
 
 [workspace.package]
@@ -15,6 +19,9 @@ license = "UNLICENSED"
 [workspace.dependencies]
 cv-core = { path = "crates/cv-core" }
 cv-world = { path = "crates/cv-world" }
+cv-config = { path = "crates/cv-config" }
+cv-bridge = { path = "crates/cv-bridge" }
+cv-runtime = { path = "crates/cv-runtime" }
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip` 让 f64 解析使用正确舍入算法。
 # 快照的 Stage 1 段用 JSON 承载含 `f64` 的生态状态，默认解析器在少数值上

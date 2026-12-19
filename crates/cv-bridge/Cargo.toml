@@ -1,0 +1,13 @@
+[package]
+name = "cv-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "PresentationBridge：把只读 World 压缩为 UI DTO（地图图层/个体/事件/族谱/统计）"
+
+[dependencies]
+cv-core = { workspace = true }
+cv-world = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

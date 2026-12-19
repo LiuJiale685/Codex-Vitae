@@ -1,4 +1,9 @@
-//! Stage 1 基线配置加载（`config/stage1_baseline.json`）。
+//! 基线配置加载：Stage 1（`config/stage1_baseline.json`）与
+//! Stage 2（`config/stage2_baseline.json`，见 `stage2` 模块）。
+//!
+//! 本 crate 由 `cv-headless::config` 迁出（ADR-0024），供 Headless CLI 与
+//! 桌面应用（`cv-runtime` / `cv-app`）共用同一份解析与校验逻辑——
+//! 参数只有一个事实源，不允许两套解析器各自漂移。
 //!
 //! 设计取舍：JSON 结构与 `config/stage1_baseline.md` 一一对应，但**不**直接
 //! 反序列化成内部参数结构。原因有三：
@@ -26,10 +31,13 @@ use cv_world::life::{
 };
 use cv_world::reproduction::ReproductionParams;
 use cv_world::scheduler::{RunControl, TickPhase};
+use cv_world::world::WorldBuildOptions;
 use serde_json::Value;
 
+pub mod stage2;
+
 /// 从基线配置装配出的完整构建参数。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Stage1Baseline {
     pub world: WorldConfig,
     pub ecology: EcologyParams,
@@ -56,6 +64,14 @@ impl Stage1Baseline {
 
     /// 从 JSON 文本解析。
     pub fn from_json(text: &str) -> Result<Self, String> {
+        Self::from_json_with_extra(text, &[])
+    }
+
+    /// 解析基线，并允许根节点出现额外段（Stage 2 基线在 Stage 1 段之上扩展）。
+    ///
+    /// 额外段只放宽**根键白名单**；它们的内部键由调用方自行校验，
+    /// 版本校验与全部 Stage 1 段的行为完全不变。
+    pub fn from_json_with_extra(text: &str, extra_root_keys: &[&str]) -> Result<Self, String> {
         let root: Value =
             serde_json::from_str(text).map_err(|e| format!("配置不是合法 JSON: {e}"))?;
         let root = root
@@ -88,24 +104,26 @@ impl Stage1Baseline {
             ));
         }
 
+        let mut allowed_root = vec![
+            "sim_version",
+            "schema_version",
+            "generation_version",
+            "world",
+            "generation",
+            "run_control",
+            "genome",
+            "allometry",
+            "life_history",
+            "population",
+            "ecology",
+            "safety_net",
+            "ledger",
+            "scheduler",
+        ];
+        allowed_root.extend_from_slice(extra_root_keys);
         reject_unknown(
             root.keys().map(|s| s.as_str()),
-            &[
-                "sim_version",
-                "schema_version",
-                "generation_version",
-                "world",
-                "generation",
-                "run_control",
-                "genome",
-                "allometry",
-                "life_history",
-                "population",
-                "ecology",
-                "safety_net",
-                "ledger",
-                "scheduler",
-            ],
+            &allowed_root,
             "根节点",
         )?;
 
@@ -551,6 +569,25 @@ impl Stage1Baseline {
             run_control,
             ledger_policy,
         })
+    }
+
+    /// 由基线装配 `WorldBuildOptions`。
+    ///
+    /// Headless 与桌面应用共用这一入口：参数只在这一个地方从基线流进世界，
+    /// 避免两套装配顺序导致「同一基线、两个世界」。
+    pub fn world_options(&self) -> WorldBuildOptions {
+        WorldBuildOptions::new(self.world.clone())
+            .with_ecology(self.ecology.clone())
+            .with_allometry(self.allometry.clone())
+            .with_reproduction(self.reproduction.clone())
+            .with_life_history(self.life_history.clone())
+            .with_genome_defaults(self.genome_defaults.clone())
+            .with_archetype_mix(self.archetype_mix)
+            .with_ledger_policy(self.ledger_policy)
+            .with_safety_net(self.safety_net)
+            .with_environment(self.environment.clone())
+            .with_initial_population(self.initial_population)
+            .with_max_population(self.max_population)
     }
 }
 

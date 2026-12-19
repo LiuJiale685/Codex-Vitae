@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Codex Vitae — Stage 2 放置观察</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="stage-bar">
+        <div class="bar-left">
+          <span class="product">Codex Vitae</span>
+          <span id="stage-age">世界年龄：—</span>
+          <span id="stage-origin">起点：—</span>
+          <span id="stage-era">纪元：not_implemented</span>
+        </div>
+        <div class="bar-right">
+          <span id="stage-tick">TICK —</span>
+          <span id="stage-branch">分支 main</span>
+        </div>
+      </header>
+
+      <main>
+        <section id="map-panel">
+          <div id="map-toolbar">
+            <div class="group" id="zoom-presets">
+              <span class="label">视野</span>
+              <button data-zoom="global" class="active">全球 128×128</button>
+              <button data-zoom="region">区域 32×32</button>
+              <button data-zoom="habitat">生境 12 格</button>
+              <button data-zoom="organism">个体 + 感知</button>
+            </div>
+            <div class="group" id="layer-buttons">
+              <span class="label">图层</span>
+              <button data-layer="terrain" class="active">1 地形</button>
+              <button data-layer="temperature">2 温湿度</button>
+              <button data-layer="soil_moisture">3 土壤水分</button>
+              <button data-layer="carbon">4C 碳</button>
+              <button data-layer="nitrogen">4N 氮</button>
+              <button data-layer="phosphorus">4P 磷</button>
+              <button data-layer="producer_density">5 密度</button>
+              <button data-layer="events">6 事件</button>
+            </div>
+            <div class="group" id="density-select">
+              <span class="label">功能群</span>
+              <button data-density="producer_density" class="active">生产者</button>
+              <button data-density="consumer_density">消费者</button>
+              <button data-density="decomposer_density">分解者</button>
+            </div>
+          </div>
+          <div id="map-wrap">
+            <canvas id="map-canvas"></canvas>
+            <div id="map-hud"></div>
+            <div id="legend"></div>
+          </div>
+          <div id="time-bar">
+            <button id="btn-pause">⏸ 暂停</button>
+            <button id="btn-resume">▶ 继续</button>
+            <button id="btn-step">⏭ 单步</button>
+            <div class="speeds" id="speed-buttons">
+              <button data-speed="1" class="active">1x</button>
+              <button data-speed="5">5x</button>
+              <button data-speed="10">10x</button>
+              <button data-speed="50">50x</button>
+              <button data-speed="100">100x</button>
+            </div>
+            <span id="metric-target">目标倍率 1x</span>
+            <span id="metric-actual">实际 0 Tick/s</span>
+            <span id="metric-fps">渲染 0 FPS</span>
+            <span id="metric-latency">p50 — / p95 —</span>
+            <span id="cmd-stat">命令 —</span>
+          </div>
+        </section>
+
+        <aside id="side-panels">
+          <section class="panel" id="panel-env">
+            <h3>环境信息 <span class="sub" id="env-cell-label">格 —</span></h3>
+            <div id="env-body" class="kv">点击地图选择环境格</div>
+          </section>
+
+          <section class="panel" id="panel-stats">
+            <h3>生态统计</h3>
+            <div id="stats-body" class="kv">—</div>
+            <div class="trend-title">资源趋势（每采样点 = <span id="trend-interval">60</span> Tick）</div>
+            <canvas id="trend-canvas" width="320" height="90"></canvas>
+          </section>
+
+          <section class="panel" id="panel-events">
+            <h3>事件面板 <span class="sub" id="events-count">—</span></h3>
+            <div class="filters">
+              <select id="event-kind"><option value="">全部类型</option></select>
+              <input id="event-entity" placeholder="实体 ID" />
+              <button id="event-refresh">查询</button>
+            </div>
+            <div id="event-list" class="list">—</div>
+            <div class="hint" id="events-truncated"></div>
+          </section>
+
+          <section class="panel" id="panel-individual">
+            <h3>个体档案 <span class="sub" id="ind-label">未选择</span></h3>
+            <div id="ind-body" class="kv">在地图上点击个体，或从事件/族谱打开</div>
+            <div class="row-actions">
+              <input id="rename-input" placeholder="改名（保留历史）" />
+              <button id="btn-rename">改名</button>
+              <button id="btn-watch">关注</button>
+              <button id="btn-favorite">收藏</button>
+            </div>
+            <div class="hint" id="ind-behavior"></div>
+          </section>
+
+          <section class="panel" id="panel-pedigree">
+            <h3>族谱 DAG（ParentChildEdge）</h3>
+            <div class="filters">
+              <select id="ped-direction">
+                <option value="descendants">后代</option>
+                <option value="ancestors">祖先</option>
+                <option value="both">双向</option>
+              </select>
+              <select id="ped-generations">
+                <option value="1">1 代</option>
+                <option value="3" selected>3 代</option>
+                <option value="8">8 代</option>
+              </select>
+              <button id="ped-query">展开</button>
+              <button id="ped-more">继续展开</button>
+            </div>
+            <div id="ped-body" class="list">选择个体后可展开族谱</div>
+            <div class="hint" id="ped-status"></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

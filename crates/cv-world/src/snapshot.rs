@@ -36,7 +36,14 @@ pub const SNAPSHOT_MAGIC: &[u8; 8] = b"CVITSNAP";
 ///
 /// v1 → v2：补齐 Stage 1 的运行态（环境场、账本、参数、活体种群、档案、事件日志）。
 /// 旧 v1 档不含生态状态，加载会得到空种群，因此**拒绝**而不是静默降级。
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
+///
+/// v2 → v3：新增 `identity` 段（展示名历史 / 关注 / 收藏，ADR-0023）。
+/// v2 档仍可读取：`identity` 段缺失时用空注册表 + 自动名派生补齐，
+/// 不重建 ID、不改写既有档案。
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 3;
+
+/// 仍然可读的最低容器版本（v1 缺少生态状态，明确拒绝）。
+pub const SNAPSHOT_MIN_READABLE_VERSION: u32 = 2;
 
 /// 快照元信息（不写回世界，用于报告与校验）。
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +98,9 @@ pub fn snapshot_to_bytes(world: &World) -> Vec<u8> {
     // --- Stage 1 生态运行态（v2 新增）---
     write_stage1_state(&mut w, world);
 
+    // --- Stage 2 身份扩展（v3 新增）---
+    write_identity_state(&mut w, world);
+
     let payload = w.into_vec();
 
     let mut checksum_hasher = StableHasher::new().domain("cv.snapshot.checksum");
@@ -118,9 +128,11 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
     }
 
     let format_version = r.u32().map_err(stringify_err)?;
-    if format_version != SNAPSHOT_FORMAT_VERSION {
+    if format_version < SNAPSHOT_MIN_READABLE_VERSION || format_version > SNAPSHOT_FORMAT_VERSION
+    {
         return Err(format!(
-            "不支持的快照格式版本 {format_version}，本构建支持 {SNAPSHOT_FORMAT_VERSION}"
+            "不支持的快照格式版本 {format_version}，本构建支持 \
+             {SNAPSHOT_MIN_READABLE_VERSION}..={SNAPSHOT_FORMAT_VERSION}"
         ));
     }
 
@@ -193,6 +205,13 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
 
     let stage1 = read_stage1_state(&mut p)?;
 
+    // v3 新增：身份扩展段。v2 档没有该段，按空注册表恢复（自动名可派生）。
+    let identity = if format_version >= 3 {
+        Some(read_identity_state(&mut p)?)
+    } else {
+        None
+    };
+
     if p.remaining() != 0 {
         return Err(format!("快照 payload 末尾有 {} 字节未消费", p.remaining()));
     }
@@ -202,6 +221,9 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
     let mut world = World::from_snapshot_parts(config, geography)?;
     world.restore_parts(tick, ticks_executed, rollup_chain, rng, allocator, probes);
     world.restore_stage1(stage1)?;
+    if let Some(identity) = identity {
+        world.restore_identity(identity)?;
+    }
     world.rebuild_caches()?;
     let meta = SnapshotMeta {
         format_version,
@@ -618,6 +640,29 @@ fn write_stage1_state(w: &mut BinaryWriter, world: &World) {
 fn read_stage1_state(r: &mut BinaryReader<'_>) -> Result<Stage1State, String> {
     let json = r.str().map_err(stringify_err)?;
     serde_json::from_str(&json).map_err(|e| format!("Stage 1 状态解析失败: {e}"))
+}
+
+// ----- Stage 2 身份扩展段（v3）-----
+
+fn write_identity_state(w: &mut BinaryWriter, world: &World) {
+    w.u32(crate::identity::IDENTITY_SCHEMA_VERSION);
+    let json = serde_json::to_string(world.identity()).expect("身份扩展状态必须可序列化");
+    w.str(&json);
+}
+
+fn read_identity_state(r: &mut BinaryReader<'_>) -> Result<crate::identity::IdentityRegistry, String> {
+    let version = r.u32().map_err(stringify_err)?;
+    if version != crate::identity::IDENTITY_SCHEMA_VERSION {
+        return Err(format!(
+            "不支持的身份扩展 schema 版本 {version}，本构建支持 {}",
+            crate::identity::IDENTITY_SCHEMA_VERSION
+        ));
+    }
+    let json = r.str().map_err(stringify_err)?;
+    let identity: crate::identity::IdentityRegistry = serde_json::from_str(&json)
+        .map_err(|e| format!("身份扩展状态解析失败: {e}"))?;
+    identity.rule.validate()?;
+    Ok(identity)
 }
 
 // ----- Genome -----

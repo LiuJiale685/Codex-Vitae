@@ -6,6 +6,8 @@
 /tmp/
 *.tmp
 *.log
+# Stage 2 证据日志属于交付物，例外入库
+!reports/stage-2/artifacts/ui-run.log
 
 # 编辑器 / 系统
 .vscode/
@@ -17,3 +19,5 @@ desktop.ini
 # Tauri（Stage 2 会启用）
 node_modules/
 dist/
+# tauri-build 生成的权限 schema（构建产物，不入库）
+crates/cv-app/gen/

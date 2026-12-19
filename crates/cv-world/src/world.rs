@@ -22,6 +22,7 @@ use crate::archive::{Archive, DeathCauseCategory, OriginType};
 use crate::env::{EnvironmentField, EnvironmentFieldParams, InitialPools};
 use crate::event::{EventKind, EventLog, Fact};
 use crate::geo::{self, Geography, TerrainType};
+use crate::identity::{IdentityError, IdentityRegistry, NamingRule};
 use crate::ledger::{ElementTotals, Ledger, LedgerBalance, LedgerPolicy};
 use crate::life::{
     consumer, decomposer, mortality, producer, EcologyParams, Organism, Population,
@@ -102,6 +103,11 @@ pub struct World {
     recent_births: Vec<BirthRecord>,
     /// 个体档案与谱系 DAG。
     archive: Archive,
+    /// 展示名 / 名称历史 / 关注 / 收藏（Stage 2，PED-P1-01/02）。
+    ///
+    /// 不参与模拟结算，也不进入 `full_state_hash`：它是玩家视角的元数据，
+    /// 由快照的 `identity` 段单独持久化（ADR-0023）。
+    identity: IdentityRegistry,
     /// 事件日志（有界，累计计数单独维护）。
     events: EventLog,
     /// 每个 Tick 结算的账本快照，用于实时监测与验收。
@@ -151,6 +157,8 @@ pub struct WorldBuildOptions {
     pub atmosphere_c: f64,
     /// 活体容量上限（POP-001 硬上限）。`0` 表示不限制。
     pub max_population: u32,
+    /// 命名规则（词表 + 序号位数 + 改名上限）。默认与 Stage 2 基线一致。
+    pub naming_rule: NamingRule,
 }
 
 impl WorldBuildOptions {
@@ -171,6 +179,7 @@ impl WorldBuildOptions {
             initial_pools: InitialPools::default(),
             atmosphere_c: DEFAULT_ATMOSPHERE_CO2_C,
             max_population: 0,
+            naming_rule: NamingRule::default(),
         }
     }
 
@@ -257,6 +266,12 @@ impl WorldBuildOptions {
         self.max_population = max_population;
         self
     }
+
+    /// 覆盖命名规则（Stage 2）。
+    pub fn with_naming_rule(mut self, naming_rule: NamingRule) -> Self {
+        self.naming_rule = naming_rule;
+        self
+    }
 }
 
 const MAX_RECENT_TICKS: usize = 256;
@@ -299,6 +314,7 @@ impl World {
         validate_archetype_mix(&options.archetype_mix)?;
         options.safety_net.validate()?;
         options.initial_pools.validate()?;
+        options.naming_rule.validate()?;
         if !options.atmosphere_c.is_finite() || options.atmosphere_c < 0.0 {
             return Err(format!(
                 "初始大气碳库必须为非负有限值，当前 {}",
@@ -371,6 +387,7 @@ impl World {
             last_reproduction: None,
             recent_births: Vec::new(),
             archive: Archive::new(),
+            identity: IdentityRegistry::new(options.naming_rule),
             events: EventLog::default(),
             last_balance: None,
             ledger_violations: Vec::new(),
@@ -439,6 +456,7 @@ impl World {
             last_reproduction: None,
             recent_births: Vec::new(),
             archive: Archive::new(),
+            identity: IdentityRegistry::default(),
             events: EventLog::default(),
             last_balance: None,
             ledger_violations: Vec::new(),
@@ -574,6 +592,38 @@ impl World {
     /// 个体档案与谱系（只读）。
     pub fn archive(&self) -> &Archive {
         &self.archive
+    }
+
+    /// 身份扩展状态（展示名 / 名称历史 / 关注 / 收藏，只读）。
+    pub fn identity(&self) -> &IdentityRegistry {
+        &self.identity
+    }
+
+    /// 改名（PED-P1-01）。目标可以已死亡；`organism_id` 不变。
+    ///
+    /// 名称历史从出生 Tick 起算；出生档案缺失时（导入/外部实体）从 0 起算，
+    /// 不猜测出生时间。
+    pub fn rename_organism(
+        &mut self,
+        id: OrganismId,
+        new_name: &str,
+    ) -> Result<String, IdentityError> {
+        let birth_tick = self.archive.birth(id).map(|b| b.birth_tick).unwrap_or(0);
+        self.identity.rename(id, new_name, self.tick, birth_tick)
+    }
+
+    /// 关注 / 收藏（PED-P1-02）。返回操作后的状态。
+    pub fn set_watched(&mut self, id: OrganismId, on: bool) -> bool {
+        self.identity.set_watched(id, on)
+    }
+
+    pub fn set_favorite(&mut self, id: OrganismId, on: bool) -> bool {
+        self.identity.set_favorite(id, on)
+    }
+
+    /// 某个体出生 Tick（无档案时返回 None）。
+    pub fn birth_tick_of(&self, id: OrganismId) -> Option<u64> {
+        self.archive.birth(id).map(|b| b.birth_tick)
     }
 
     /// 事件日志（只读）。
@@ -1440,6 +1490,13 @@ impl World {
 
     pub(crate) fn probes_map(&self) -> &BTreeMap<u64, ProbeEntity> {
         &self.probes
+    }
+
+    /// 恢复身份扩展段（仅快照恢复使用）。
+    pub(crate) fn restore_identity(&mut self, identity: IdentityRegistry) -> Result<(), String> {
+        identity.rule.validate()?;
+        self.identity = identity;
+        Ok(())
     }
 
     /// 覆盖 Stage 1 生态运行态（仅快照恢复使用）。
