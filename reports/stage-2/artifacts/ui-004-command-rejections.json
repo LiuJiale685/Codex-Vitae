@@ -1,0 +1,54 @@
+{
+  "gate": "UI-004",
+  "profile": "release",
+  "branch_id": "main",
+  "tick": 1,
+  "cases": [
+    {
+      "expected_code": "branch_mismatch",
+      "accepted": false,
+      "code": "branch_mismatch",
+      "message": "分支不匹配：期望 `main`，收到 `branch-b`",
+      "applied_at_tick": 1
+    },
+    {
+      "expected_code": "stale_target_tick",
+      "accepted": false,
+      "code": "stale_target_tick",
+      "message": "目标 Tick 已过期：target=0 < current=1；拒绝改动历史",
+      "applied_at_tick": 1
+    },
+    {
+      "expected_code": "invalid_payload",
+      "accepted": false,
+      "code": "invalid_payload",
+      "message": "命令载荷非法：倍率必须是 [1.0, 5.0, 10.0, 50.0, 100.0] 之一，收到 3",
+      "applied_at_tick": 1
+    },
+    {
+      "expected_code": "invalid_payload",
+      "accepted": false,
+      "code": "invalid_payload",
+      "message": "命令载荷非法：非法 organism_id `not-a-number`: invalid digit found in string",
+      "applied_at_tick": 1
+    },
+    {
+      "expected_code": "unknown_target",
+      "accepted": false,
+      "code": "unknown_target",
+      "message": "目标不存在：18446744073709551615",
+      "applied_at_tick": 1
+    },
+    {
+      "expected_code": "seq_out_of_order",
+      "accepted": false,
+      "code": "seq_out_of_order",
+      "message": "命令序号必须单调递增：seq=9 <= last=9",
+      "applied_at_tick": 1
+    }
+  ],
+  "readonly_isolation": {
+    "structural": "UI 只拿到 cv_bridge DTO 与 EngineHandle；World 只在引擎线程栈上，没有 &mut World 暴露给 Tauri 命令层",
+    "test": "本文件全部拒绝码由 EngineHandle::submit 实测"
+  }
+}

@@ -1,0 +1,413 @@
+{
+  "gate": "UI-001 / UI-002 / UI-003 / PERF-VIS-001",
+  "captured_by": "app-evidence-script",
+  "profile": "release",
+  "started_at_utc": "2026-12-19T20:12:41.191Z",
+  "zoom": [
+    {
+      "preset": "global",
+      "span_cells": 128,
+      "center_cells": [
+        64,
+        64
+      ],
+      "expected": 128
+    },
+    {
+      "preset": "region",
+      "span_cells": 32,
+      "center_cells": [
+        64,
+        64
+      ],
+      "expected": 32
+    },
+    {
+      "preset": "habitat",
+      "span_cells": 12,
+      "center_cells": [
+        64,
+        64
+      ],
+      "expected": 12
+    },
+    {
+      "preset": "organism",
+      "span_cells": 4,
+      "center_cells": [
+        32.972509765625,
+        74.037646484375
+      ],
+      "expected": "2 × 感知半径（当前 2 SBL）"
+    }
+  ],
+  "layers": [
+    {
+      "id": "terrain",
+      "label": "1 地形底图",
+      "catalogue": {
+        "id": "terrain",
+        "ui_layer": 1,
+        "status": "ok",
+        "source": "geo.terrain（分类格，code 0..7）",
+        "unit": "terrain_code"
+      },
+      "decoded": [
+        {
+          "layer": "terrain",
+          "full": true,
+          "width": 128,
+          "height": 128,
+          "min": 0,
+          "max": 8,
+          "data_version": "7408851014558904978",
+          "samples": {
+            "10,10": 0,
+            "64,64": 8,
+            "100,30": 4.571480888075074
+          }
+        }
+      ],
+      "legend": "图层 1 · terrain来源：geo.terrain（分类格，code 0..7）单位：terrain_code"
+    },
+    {
+      "id": "temperature",
+      "label": "2 温湿度（仅温度；空气湿度 not_implemented）",
+      "catalogue": {
+        "id": "temperature",
+        "ui_layer": 2,
+        "status": "ok",
+        "source": "env.temperature_at",
+        "unit": "normalized_temperature"
+      },
+      "decoded": [
+        {
+          "layer": "temperature",
+          "full": true,
+          "width": 128,
+          "height": 128,
+          "min": 0.8544259667396545,
+          "max": 1.5036919116973877,
+          "data_version": "6657716577099757151",
+          "samples": {
+            "10,10": 1.0051337344164233,
+            "64,64": 1.2868736435139745,
+            "100,30": 1.1306376787320493
+          }
+        }
+      ],
+      "legend": "图层 2 · temperature来源：env.temperature_at单位：normalized_temperature"
+    },
+    {
+      "id": "soil_moisture",
+      "label": "3 土壤水分",
+      "catalogue": {
+        "id": "soil_moisture",
+        "ui_layer": 3,
+        "status": "ok",
+        "source": "env.moisture_at（土壤水分）",
+        "unit": "normalized_moisture"
+      },
+      "decoded": [
+        {
+          "layer": "soil_moisture",
+          "full": true,
+          "width": 128,
+          "height": 128,
+          "min": 0.30000001192092896,
+          "max": 1,
+          "data_version": "7790720563159601651",
+          "samples": {
+            "10,10": 1,
+            "64,64": 0.30000001192092896,
+            "100,30": 0.5999954291054683
+          }
+        }
+      ],
+      "legend": "图层 3 · soil_moisture来源：env.moisture_at（土壤水分）单位：normalized_moisture"
+    },
+    {
+      "id": "carbon",
+      "label": "4C 碳",
+      "catalogue": {
+        "id": "carbon",
+        "ui_layer": 4,
+        "status": "ok",
+        "source": "env.detritus_c_at + env.atmosphere_co2_c（全局）",
+        "unit": "carbon_mass"
+      },
+      "decoded": [
+        {
+          "layer": "carbon",
+          "full": true,
+          "width": 128,
+          "height": 128,
+          "min": 0,
+          "max": 410.58709716796875,
+          "data_version": "2777595323780950259",
+          "samples": {
+            "10,10": 0,
+            "64,64": 236.89813562394497,
+            "100,30": 236.89813562394497
+          }
+        }
+      ],
+      "legend": "图层 4 · carbon来源：env.detritus_c_at + env.atmosphere_co2_c（全局）单位：carbon_mass"
+    },
+    {
+      "id": "nitrogen",
+      "label": "4N 氮",
+      "catalogue": {
+        "id": "nitrogen",
+        "ui_layer": 4,
+        "status": "ok",
+        "source": "env.available_n_at",
+        "unit": "nitrogen_mass"
+      },
+      "decoded": [
+        {
+          "layer": "nitrogen",
+          "full": true,
+          "width": 128,
+          "height": 128,
+          "min": 0,
+          "max": 46.36800003051758,
+          "data_version": "9213710735397497170",
+          "samples": {
+            "10,10": 0,
+            "64,64": 19.999759775122307,
+            "100,30": 19.999759775122307
+          }
+        }
+      ],
+      "legend": "图层 4 · nitrogen来源：env.available_n_at单位：nitrogen_mass"
+    },
+    {
+      "id": "phosphorus",
+      "label": "4P 磷",
+      "catalogue": {
+        "id": "phosphorus",
+        "ui_layer": 4,
+        "status": "ok",
+        "source": "env.available_p_at",
+        "unit": "phosphorus_mass"
+      },
+      "decoded": [
+        {
+          "layer": "phosphorus",
+          "full": true,
+          "width": 128,
+          "height": 128,
+          "min": 0,
+          "max": 7.515733242034912,
+          "data_version": "1610007284509902612",
+          "samples": {
+            "10,10": 0,
+            "64,64": 4.0000192225365945,
+            "100,30": 4.0000192225365945
+          }
+        }
+      ],
+      "legend": "图层 4 · phosphorus来源：env.available_p_at单位：phosphorus_mass"
+    },
+    {
+      "id": "producer_density",
+      "label": "5 功能群密度",
+      "catalogue": {
+        "id": "producer_density",
+        "ui_layer": 5,
+        "status": "ok",
+        "source": "aggregate:organisms.position → density_bins",
+        "unit": "individuals_per_bin"
+      },
+      "decoded": [
+        {
+          "layer": "producer_density",
+          "full": true,
+          "width": 8,
+          "height": 8,
+          "min": 0,
+          "max": 270,
+          "data_version": "10531580873912886041",
+          "samples": {}
+        }
+      ],
+      "legend": "图层 5 · producer_density来源：aggregate:organisms.position → density_bins单位：individuals_per_bin"
+    },
+    {
+      "id": "events",
+      "label": "6 事件标记",
+      "catalogue": null,
+      "decoded": {
+        "event_count": 200,
+        "total_recorded": 1753,
+        "buffered": 1753,
+        "history_truncated": false,
+        "marker_cells": 66
+      },
+      "legend": "图层 5 · producer_density来源：aggregate:organisms.position → density_bins单位：individuals_per_bin"
+    }
+  ],
+  "time_control": [
+    {
+      "action": "pause_then_step",
+      "tick_before": 4738,
+      "tick_after_step": 4739,
+      "step_delta": 1
+    },
+    {
+      "action": "measure_speed",
+      "target_speed": 1,
+      "measured_ticks_per_sec": 60.666666666666664,
+      "reported_actual_ticks_per_sec": 60,
+      "speed_saturated": true,
+      "render_fps_avg": 133.0407753770035,
+      "p50_ms": 2.1170999999999998,
+      "p95_ms": 3.7049000000000003,
+      "tick_from": 4792,
+      "tick_to": 4974
+    },
+    {
+      "action": "measure_speed",
+      "target_speed": 5,
+      "measured_ticks_per_sec": 288.3333333333333,
+      "reported_actual_ticks_per_sec": 303,
+      "speed_saturated": true,
+      "render_fps_avg": 131.4546077079437,
+      "p50_ms": 3.1027,
+      "p95_ms": 3.3609999999999998,
+      "tick_from": 5295,
+      "tick_to": 6160
+    },
+    {
+      "action": "measure_speed",
+      "target_speed": 10,
+      "measured_ticks_per_sec": 270.3333333333333,
+      "reported_actual_ticks_per_sec": 205,
+      "speed_saturated": false,
+      "render_fps_avg": 130.25220477252432,
+      "p50_ms": 4.6626,
+      "p95_ms": 5.3143,
+      "tick_from": 6626,
+      "tick_to": 7437
+    },
+    {
+      "action": "measure_speed",
+      "target_speed": 50,
+      "measured_ticks_per_sec": 195,
+      "reported_actual_ticks_per_sec": 207,
+      "speed_saturated": false,
+      "render_fps_avg": 130.05739354327696,
+      "p50_ms": 4.7587,
+      "p95_ms": 5.1086,
+      "tick_from": 7759,
+      "tick_to": 8344
+    },
+    {
+      "action": "measure_speed",
+      "target_speed": 100,
+      "measured_ticks_per_sec": 143,
+      "reported_actual_ticks_per_sec": 152,
+      "speed_saturated": false,
+      "render_fps_avg": 130.62788279825128,
+      "p50_ms": 6.431100000000001,
+      "p95_ms": 6.8475,
+      "tick_from": 8669,
+      "tick_to": 9098
+    }
+  ],
+  "screenshots_schedule": [
+    {
+      "name": "zoom-global",
+      "note": "视野 128.00 格",
+      "elapsed_ms": 11078
+    },
+    {
+      "name": "zoom-region",
+      "note": "视野 32.00 格",
+      "elapsed_ms": 12480
+    },
+    {
+      "name": "zoom-habitat",
+      "note": "视野 12.00 格",
+      "elapsed_ms": 13883
+    },
+    {
+      "name": "zoom-organism",
+      "note": "视野 4.00 格",
+      "elapsed_ms": 15293
+    },
+    {
+      "name": "layer-terrain",
+      "note": "1 地形底图",
+      "elapsed_ms": 16813
+    },
+    {
+      "name": "layer-temperature",
+      "note": "2 温湿度（仅温度；空气湿度 not_implemented）",
+      "elapsed_ms": 18333
+    },
+    {
+      "name": "layer-soil_moisture",
+      "note": "3 土壤水分",
+      "elapsed_ms": 19849
+    },
+    {
+      "name": "layer-carbon",
+      "note": "4C 碳",
+      "elapsed_ms": 21369
+    },
+    {
+      "name": "layer-nitrogen",
+      "note": "4N 氮",
+      "elapsed_ms": 22887
+    },
+    {
+      "name": "layer-phosphorus",
+      "note": "4P 磷",
+      "elapsed_ms": 24407
+    },
+    {
+      "name": "layer-producer_density",
+      "note": "5 功能群密度",
+      "elapsed_ms": 25919
+    },
+    {
+      "name": "layer-events",
+      "note": "6 事件标记",
+      "elapsed_ms": 26833
+    },
+    {
+      "name": "speed-1x",
+      "note": "目标 1x / 实际 60 Tick/s",
+      "elapsed_ms": 32766
+    },
+    {
+      "name": "speed-5x",
+      "note": "目标 5x / 实际 303 Tick/s",
+      "elapsed_ms": 37378
+    },
+    {
+      "name": "speed-10x",
+      "note": "目标 10x / 实际 205 Tick/s",
+      "elapsed_ms": 41984
+    },
+    {
+      "name": "speed-50x",
+      "note": "目标 50x / 实际 207 Tick/s",
+      "elapsed_ms": 46619
+    },
+    {
+      "name": "speed-100x",
+      "note": "目标 100x / 实际 152 Tick/s",
+      "elapsed_ms": 51289
+    }
+  ],
+  "last_step": "final-write",
+  "finished_at_utc": "2026-12-19T20:13:32.904Z",
+  "published_after": {
+    "tick": 9182,
+    "population": 3299,
+    "events_total": 9029
+  }
+}

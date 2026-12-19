@@ -1,0 +1,41 @@
+{
+  "gate": "UI-005 / PED-P1-01 / PED-P1-02",
+  "profile": "release",
+  "result": "pass",
+  "checks": {
+    "format_version": 3,
+    "payload_bytes": 5589774,
+    "checksum": "cae9bdf1380a022c",
+    "live": {
+      "id": 6940328500754646604,
+      "auto_name_before_rename": "河口·灯芯 7416",
+      "name_before": "存活观测个体",
+      "name_after": "存活观测个体",
+      "watched_after": true,
+      "favorite_after": true,
+      "history_after": [
+        {
+          "name": "河口·灯芯 7416",
+          "from_tick": 18720,
+          "to_tick": 30000,
+          "source": "auto"
+        },
+        {
+          "name": "存活观测个体",
+          "from_tick": 30000,
+          "to_tick": null,
+          "source": "player"
+        }
+      ]
+    },
+    "dead": {
+      "id": 6940328500754644992,
+      "name_after": "已故观测个体",
+      "favorite_after": true,
+      "birth_record_present": true,
+      "death_record_present": true
+    },
+    "identity_hash_equal": true,
+    "tick": 30000
+  }
+}

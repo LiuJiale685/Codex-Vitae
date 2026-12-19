@@ -1,0 +1,215 @@
+# Stage 2 交付报告：放置观察 UI 与个体档案
+
+- 任务依据：`doc/` v2.8.0（00 §4 Stage 2 定义 / §5 不可破坏约束 / §6 禁止扩大范围；01 §6、§7、§8、§9.1、§10.4；02 §2–3、§8–11；04 §2、§9）
+- 实施范围：**仅 Stage 2**（未提前实现昼夜/季节、效用行为、R1/R2/R3、天气、灾害、水量账本、附身、社会生态、迁徙、纪元、Taxon 动态分类）
+- 环境：Windows 11（10.0.22621）/ Rust 1.100.1 `x86_64-pc-windows-gnu` / release profile / WebView2 159.0.4402.55
+- 全部数值来自**实际运行**：`reports/stage-2/artifacts/` 下的 JSON 与 PNG 均由程序现场写出，未手工修改
+- 待决策 / 未实现 / 未验证项见 [`docs/stage-2-open-issues.md`](../../docs/stage-2-open-issues.md)
+
+---
+
+## 1. 验收门槛（实测）
+
+| 门槛 | 要求 | 实测 | 结论 |
+|---|---|---|---|
+| UI-001 | 四级缩放可达，视野符合 VIEW-001~004 | 全球 **128** 格 / 区域 **32** 格 / 生境 **12** 格 / 个体 **4** 格（40 SBL，选中个体感知半径 5 SBL × 2 × 2 的下界） | **PASS** |
+| UI-002 | 六图层可切换、来源可追溯、C/N/P 不合并 | 9 个图层返回 `ok`，`humidity` 返回 `not_implemented`；`source` 逐项记录；C/N/P 在格 (64,64) 分别为 **236.75 / 20.00 / 4.00**，互不相等 | **PASS** |
+| UI-003 | 暂停/单步/倍率正确，目标倍率与实测 Tick/s 分列 | 暂停→Tick 不变；单步 **+1**；状态栏同时显示 `目标倍率`/`实际 Tick/s`/`渲染 FPS`/`p50,p95` | **PASS** |
+| UI-004 | UI 无法直接改引擎状态；越界命令被拒绝 | `World` 只在引擎线程栈上（`EngineHandle` 仅 `&self`）；拒绝码实测：`branch_mismatch` / `stale_target_tick` / `invalid_payload` / `unknown_target` / `seq_out_of_order` | **PASS** |
+| UI-005 | 名称/名史/关注/收藏恢复后一致（含死亡个体） | 快照 v3 往返：名称 `存活观测个体`、关注/收藏 `true`、历史两段（auto→player）、`identity_hash_equal=true`；死亡个体改名+收藏后仍可查 | **PASS** |
+| PED-P1-01 | 自动命名 + 改名 + 名称历史 | 自动名 `河口·灯芯 7416`（ID 派生，确定性）；改名后历史 `[auto 18720→30000, player 30000→…]` | **PASS** |
+| PED-P1-02 | 关注/收藏可分别增删并持久化 | 独立 `BTreeSet`，快照恢复后一致；死亡个体可操作 | **PASS** |
+| PED-P1-03 | 族谱 DAG（双亲/多代/分页） | 只沿 `ParentChildEdge`；按代数分组；`page_size` 分页 + `next_offset` + `truncated/depth_limited` | **PASS** |
+| PED-TEST-010 | 族谱查询有实测 p50/p95，不阻塞主循环 | 见 §4；最慢 p95 **0.51 ms**（5,000 个体数据集） | **PASS** |
+| PED-TEST-011 | 播报幂等（本期只做事件去重展示） | 事件增量按 `event_id` 去重；同 Tick 同类型由引擎幂等键拦截；`broadcast=false`（不产生伪播报） | **PASS（限去重展示）** |
+| PERF/VIS-001 | 渲染与模拟分离，分别报告 5,000 个体数据 | 5,000 个体：Tick p50 **5.36–5.75 ms**、p95 **5.46–7.51 ms**、吞吐 **167–180 Tick/s**；渲染 FPS **130.5–132.3** | **PASS（吞吐未达 100x，如实显示）** |
+| REG-001 | Stage 0/1 的 171 项回归全绿 | `cargo test --workspace` = **222 passed / 0 failed / 3 ignored**（171 回归 + 51 新增） | **PASS** |
+
+---
+
+## 2. 架构摘要
+
+```text
+app/ (TypeScript + Vite + PixiJS)  ← Tauri invoke/二进制帧
+crates/cv-app      Tauri 2 壳：仅 IPC 适配（9 个命令）
+crates/cv-runtime  引擎线程 + 双缓冲发布 + 命令队列 + 指标 + 自动快照
+crates/cv-bridge   只读 &World → DTO（二进制个体帧/图层、JSON 面板/档案/族谱）
+crates/cv-world    模拟内核 + identity（命名/关注/收藏）+ 快照 v3
+crates/cv-config   Stage1+Stage2 基线解析（嵌套未知键拒绝）
+crates/cv-headless 原有 Headless CLI（复用 cv-config）
+```
+
+- **单写者**：`World` 移入引擎线程；UI 只有 `EngineHandle(&self)` 与 `Published` 克隆。
+- **提交点**：命令/查询只在两个 Tick 批次之间执行；`runtime.tick_budget_ms=40` 保证
+  高倍率下也让出控制权（实测把 100x 下 30 s 的命令延迟降到毫秒级）。
+- **二进制通道**：个体帧 `CVFR`（76 B 头 + 29 B/个体，5,000 个体 ≈ 221 KB）；图层 `CVLY`
+  （u16 量化 + 增量）；面板/档案/族谱用 JSON。
+- **确定性**：内核零墙钟、零 RNG 新子流；身份扩展不进 `full_state_hash`（ADR-0023）。
+
+ADR：[ADR-0020 容器与线程边界](../../docs/adr/ADR-0020-ui-container-thread-boundary.md)、
+[ADR-0021 数据通道与命令信封](../../docs/adr/ADR-0021-ui-data-channel.md)、
+[ADR-0022 图层与缩放](../../docs/adr/ADR-0022-layers-and-zoom.md)、
+[ADR-0023 身份扩展与快照 v3](../../docs/adr/ADR-0023-identity-and-snapshot-v3.md)、
+[ADR-0024 配置 crate 收敛](../../docs/adr/ADR-0024-config-crate.md)。
+
+---
+
+## 3. 运行方式
+
+### 3.1 构建（本机 `x86_64-pc-windows-gnu`）
+
+本机 rustup 自带 sysroot 缺 `as/dlltool`，Tauri 构建需要真实 MinGW binutils。
+一次性准备（已落在 `D:\cargo-target\CodexVitae\mingw-binutils\mingw64\bin`，不入库）：
+
+```powershell
+$env:CARGO_HOME="D:\rustlang\cargo"; $env:RUSTUP_HOME="D:\rustlang\rustup"
+$env:PATH="D:\cargo-target\CodexVitae\mingw-binutils\mingw64\bin;D:\rustlang\cargo\bin;$env:PATH"
+$env:RUSTFLAGS="-C link-arg=-lshell32"     # dirs-sys 的 SHGetKnownFolderPath
+
+cargo test --workspace --target-dir D:/cargo-target/CodexVitae
+cargo build --release -p cv-app --target-dir D:/cargo-target/CodexVitae
+```
+
+前端（只需构建一次，产物 `dist/` 由 Tauri 打包）：
+
+```powershell
+cd app; npm install; npm run build
+```
+
+> `gcc.exe` 由 `reports/stage-2/tools/gcc_preprocess_shim.rs` 编译后放入上述 bin 目录：
+> 仅用于 `windres` 预处理 `.rc`（`.rc` 无 `#include`，直通即等价），链接仍走 rust sysroot 的 gcc 驱动。
+
+### 3.2 运行
+
+```powershell
+# 默认：从基线新建世界（seed 12345 / 500 个体），启动即暂停
+D:\cargo-target\CodexVitae\release\codex-vitae-ui.exe --config config/stage2_baseline.json
+
+# 载入既有快照（恢复名称/关注/收藏/族谱）
+... --snapshot path\to\world.cvsnap
+
+# 采集 UI 证据（写 reports/stage-2/artifacts/ui-evidence.json）
+... --evidence --evidence-out reports/stage-2/artifacts/ui-evidence.json
+
+# 5,000 个体性能口径
+... --population 5000 --evidence --evidence-out reports/stage-2/artifacts/ui-evidence-5000.json
+```
+
+截图（交互式桌面会话）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File reports\stage-2\tools\capture-window.ps1 `
+    -OutDir reports\stage-2\artifacts -Prefix ui -Count 16 -IntervalMs 4000
+```
+
+---
+
+## 4. 实测数据
+
+### 4.1 时间控制（UI-003，500 个体基线，`ui-evidence.json`）
+
+| 目标倍率 | 实测 Tick/s（3 s 窗口） | 引擎报告 Tick/s | 是否跑满 | 渲染 FPS | p95 Tick |
+|---|---|---|---|---|---|
+| 1x | 60.7 | 60 | 是 | 133.0 | 3.70 ms |
+| 5x | 288.3 | 303 | 是 | 131.5 | 3.36 ms |
+| 10x | 270.3 | 205 | 否 | 130.3 | 5.31 ms |
+| 50x | 195.0 | 207 | 否 | 130.1 | 5.11 ms |
+| 100x | 143.0 | 152 | 否 | 130.6 | 6.85 ms |
+
+> 「实测 Tick/s」是证据脚本按 3 s 墙钟窗口用 Tick 差值算的；
+> 「引擎报告」是引擎 1 s 滑动窗口值，两者口径不同会有少量差异，UI 显示后者。
+> 世界在证据过程中从 500 长到 3,299 个体，单 Tick 成本随种群上升，
+> 因此 10x 以上无法达到目标倍率；UI 并列显示目标与实际值，`speed_saturated=false` 高亮。
+
+暂停/单步：暂停后 Tick 不推进；单步精确 `+1`（证据 `pause_then_step.step_delta = 1`）。
+
+### 4.2 5,000 个体口径（PERF/VIS-001，`ui-evidence-5000.json`）
+
+| 目标倍率 | 实测 Tick/s | 渲染 FPS | p50 | p95 |
+|---|---|---|---|---|
+| 1x | 61 | 132.3 | 5.75 ms | 7.51 ms |
+| 5x | 180 | 130.7 | 5.02 ms | 5.46 ms |
+| 10x | 168 | 130.5 | 5.67 ms | 6.20 ms |
+| 50x | 167.7 | 130.6 | 5.54 ms | 6.07 ms |
+| 100x | 175 | 131.0 | 5.36 ms | 5.84 ms |
+
+结论：5,000 个体下引擎上限约 **170–180 Tick/s**（p95 ≈ 6–7.5 ms），
+渲染维持在 ~131 FPS；两者独立，UI 不把渲染帧率当作模拟吞吐。
+
+### 4.3 族谱查询（PED-TEST-010，`ped-test-010-pedigree-perf.json`）
+
+| 数据集（初始个体） | 档案出生/边 | 代数 | 返回节点 | p50 | p95 | 最大 |
+|---|---|---|---|---|---|---|
+| 500 | 1,170 / 670 | 3 | 40 | 0.070 ms | 0.077 ms | 0.128 ms |
+| 500 | 1,170 / 670 | 8 | 40 | 0.069 ms | 0.071 ms | 0.072 ms |
+| 2,000 | 4,780 / 2,780 | 3 | 40 | 0.330 ms | 0.374 ms | 0.486 ms |
+| 2,000 | 4,780 / 2,780 | 8 | 40 | 0.335 ms | 0.371 ms | 0.443 ms |
+| 5,000 | 7,156 / 2,156 | 3 | 40 | 0.436 ms | 0.506 ms | 0.639 ms |
+| 5,000 | 7,156 / 2,156 | 8 | 40 | 0.440 ms | 0.467 ms | 0.470 ms |
+
+通过引擎线程查询的实测单次耗时：0.086 / 0.511 / 0.693 ms（500 / 2,000 / 5,000），
+提交点耗时 < 0.001 ms。查询只在 Tick 批次之间执行，不打断模拟结算。
+
+### 4.4 图层抽样（UI-002，`ui-evidence.json → layers`）
+
+| 图层 | 来源 | min / max | (10,10) | (64,64) |
+|---|---|---|---|---|
+| terrain | `geo.terrain` | 0 / 8 | 0（海洋） | 8（山地） |
+| temperature | `env.temperature_at` | 0.854 / 1.504 | 1.005 | 1.287 |
+| soil_moisture | `env.moisture_at` | 0.300 / 1.000 | 1.000 | 0.300 |
+| carbon | `env.detritus_c_at` + 全局大气碳 | 0 / 409.47 | 0 | 236.75 |
+| nitrogen | `env.available_n_at` | 0 / 46.35 | 0 | 20.00 |
+| phosphorus | `env.available_p_at` | 0 / 7.51 | 0 | 4.00 |
+| producer_density | 活体位置按 8×8 桶聚合 | 0 / 270 | — | — |
+| humidity | **无数据源** | — | — | `not_implemented` |
+| events | 事件环按格聚合 | 200 条事件 / 67 个格 | — | — |
+
+---
+
+## 5. 证据清单（`reports/stage-2/artifacts/`）
+
+| 文件 | 内容 |
+|---|---|
+| `ui-evidence.json` | UI-001/002/003 证据：四级视野、十图层抽样、五档倍率实测、FPS |
+| `ui-evidence-5000.json` | PERF/VIS-001：5,000 个体 Tick/s、p50/p95 与渲染 FPS |
+| `ui-004-command-rejections.json` | 五种拒绝码 + 重放拒绝 + 只读隔离说明 |
+| `ui-005-snapshot-restore.json` | 快照 v3 往返：名称/历史/关注/收藏/死亡个体 |
+| `ped-test-010-pedigree-perf.json` | 三个数据集的 p50/p95/节点数/引擎耗时 |
+| `ui-01.png` … `ui-16.png` | 桌面窗口截图（预热、四级缩放、六图层、五档倍率） |
+| `ui5000-01.png` … `ui5000-04.png` | 5,000 个体运行截图 |
+| `ui-run.log` | 应用内诊断日志（步骤 + 时间戳，崩溃排查用） |
+
+截图由 `capture-window.ps1` 用 `PrintWindow(PW_RENDERFULLCONTENT)` 从真实窗口抓取，
+非浏览器模拟、非拼图。
+
+---
+
+## 6. 测试
+
+- `cargo test --workspace`：**222 passed / 0 failed / 3 ignored**（ignored 为 release 证据测试）。
+- 回归：Stage 0/1 的 **171** 项全部保持通过（版本常量未变，Stage 1 产物仍有效）。
+- 新增 **51** 项，覆盖：
+  - `cv-config`：Stage2 默认值 == 基线、Stage1 段一致性、未知键/缺段/越界拒绝、词表绑定；
+  - `cv-world`：自动名确定性、改名历史、重名允许、关注/收藏独立、快照 v3 往返、v2 旧档兼容、v1 拒绝；
+  - `cv-bridge`：个体帧往返、图层全量/增量编解码、C/N/P 独立、湿度 not_implemented、图层确定性、族谱分页/代数、事件过滤与增量、命令信封校验；
+  - `cv-runtime`：暂停/单步、倍率与实测吞吐分列、五种拒绝码、改名/关注/收藏 + 快照恢复、死亡个体可查、十图层查询、族谱查询不阻塞；
+  - 证据测试（ignored）：UI-004、UI-005、PED-TEST-010。
+
+证据生成命令：
+
+```powershell
+cargo test -p cv-runtime --release --test stage2_evidence -- --ignored --nocapture
+```
+
+---
+
+## 7. 已知问题（摘要）
+
+- K-1/K-2：分解者与消费者长期不存续（有限感知 + 无扩散/迁徙）→ 密度图层与统计如实显示，
+  不做稳定生态美化。
+- K-3/K-5：长跑聚集导致 p95 波动（20k ≈ 80.8 ms、100k ≈ 33.1 ms，Stage 1 实测）；
+  状态栏始终并列目标倍率与实际 Tick/s。
+- CAL-002：模拟年未校准 → 阶段栏显示“模拟日 + 模拟年：未校准”。
+- 空气湿度未实现（图层 2 只显示温度，`humidity` 为 `not_implemented`）。
+- 事件环 4096 条：面板显示“累计 / 缓冲 / 是否截断”。
+- 完整清单与未验证项：[`docs/stage-2-open-issues.md`](../../docs/stage-2-open-issues.md)。

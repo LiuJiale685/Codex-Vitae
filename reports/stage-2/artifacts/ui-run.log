@@ -1,0 +1,58 @@
+[2026-12-19T20:12:41.012Z] boot: start
+[2026-12-19T20:12:41.044Z] boot: launch_info {"world_size_sbl":1280,"grid_size":128,"evidence":true,"evidence_out":"reports/stage-2/artifacts/ui-evidence.json","snapshot_loaded":null,"config_path":"config/stage2_baseline.json","browser_only":false}
+[2026-12-19T20:12:41.147Z] boot: map initialised
+[2026-12-19T20:12:41.172Z] boot: first poll done
+[2026-12-19T20:12:41.190Z] boot: panels initialised
+[2026-12-19T20:12:41.191Z] boot: starting evidence run
+[2026-12-19T20:12:41.191Z] evidence step: pause
+[2026-12-19T20:12:43.099Z] evidence step: warmup
+[2026-12-19T20:12:51.553Z] evidence: warmup tick=4738
+[2026-12-19T20:12:51.559Z] evidence step: zoom-global
+[2026-12-19T20:12:52.961Z] evidence step: zoom-region
+[2026-12-19T20:12:54.363Z] evidence step: zoom-habitat
+[2026-12-19T20:12:55.772Z] evidence step: zoom-organism
+[2026-12-19T20:12:57.180Z] evidence step: layer-terrain
+[2026-12-19T20:12:58.697Z] evidence step: layer-temperature
+[2026-12-19T20:13:00.218Z] evidence step: layer-soil_moisture
+[2026-12-19T20:13:01.733Z] evidence step: layer-carbon
+[2026-12-19T20:13:03.259Z] evidence step: layer-nitrogen
+[2026-12-19T20:13:04.774Z] evidence step: layer-phosphorus
+[2026-12-19T20:13:06.290Z] evidence step: layer-producer_density
+[2026-12-19T20:13:07.804Z] evidence step: layer-events
+[2026-12-19T20:13:09.733Z] evidence step: speed-1
+[2026-12-19T20:13:14.349Z] evidence step: speed-5
+[2026-12-19T20:13:18.961Z] evidence step: speed-10
+[2026-12-19T20:13:23.569Z] evidence step: speed-50
+[2026-12-19T20:13:28.203Z] evidence step: speed-100
+[2026-12-19T20:13:32.872Z] evidence step: final-pause
+[2026-12-19T20:13:32.904Z] evidence step: final-write
+[2026-12-19T20:13:32.908Z] evidence: written to reports/stage-2/artifacts/ui-evidence.json
+[2026-12-19T20:14:34.201Z] boot: start
+[2026-12-19T20:14:34.235Z] boot: launch_info {"world_size_sbl":1280,"grid_size":128,"evidence":true,"evidence_out":"reports/stage-2/artifacts/ui-evidence-5000.json","snapshot_loaded":null,"config_path":"config/stage2_baseline.json","browser_only":false}
+[2026-12-19T20:14:34.324Z] boot: map initialised
+[2026-12-19T20:14:34.357Z] boot: first poll done
+[2026-12-19T20:14:34.378Z] boot: panels initialised
+[2026-12-19T20:14:34.379Z] boot: starting evidence run
+[2026-12-19T20:14:34.379Z] evidence step: pause
+[2026-12-19T20:14:36.294Z] evidence step: warmup
+[2026-12-19T20:14:44.733Z] evidence: warmup tick=1360
+[2026-12-19T20:14:44.739Z] evidence step: zoom-global
+[2026-12-19T20:14:46.150Z] evidence step: zoom-region
+[2026-12-19T20:14:47.558Z] evidence step: zoom-habitat
+[2026-12-19T20:14:48.966Z] evidence step: zoom-organism
+[2026-12-19T20:14:50.379Z] evidence step: layer-terrain
+[2026-12-19T20:14:51.897Z] evidence step: layer-temperature
+[2026-12-19T20:14:53.417Z] evidence step: layer-soil_moisture
+[2026-12-19T20:14:54.942Z] evidence step: layer-carbon
+[2026-12-19T20:14:56.461Z] evidence step: layer-nitrogen
+[2026-12-19T20:14:57.978Z] evidence step: layer-phosphorus
+[2026-12-19T20:14:59.498Z] evidence step: layer-producer_density
+[2026-12-19T20:15:01.017Z] evidence step: layer-events
+[2026-12-19T20:15:02.959Z] evidence step: speed-1
+[2026-12-19T20:15:07.570Z] evidence step: speed-5
+[2026-12-19T20:15:12.181Z] evidence step: speed-10
+[2026-12-19T20:15:16.819Z] evidence step: speed-50
+[2026-12-19T20:15:21.470Z] evidence step: speed-100
+[2026-12-19T20:15:26.090Z] evidence step: final-pause
+[2026-12-19T20:15:26.130Z] evidence step: final-write
+[2026-12-19T20:15:26.132Z] evidence: written to reports/stage-2/artifacts/ui-evidence-5000.json
