@@ -227,28 +227,63 @@ pub fn build_layer(world: &World, id: LayerId, density_bins: u32) -> LayerGrid {
             )
         }
         LayerId::Temperature => {
-            let values: Vec<f64> = (0..cells).map(|c| env.temperature_at(c)).collect();
-            grid_from_values(id, "env.temperature_at", "normalized_temperature", w, h, &values)
+            let values: Vec<f64> = (0..cells)
+                .map(|c| env.ambient_temperature_at(c))
+                .collect();
+            grid_from_values(
+                id,
+                "env.ambient_temperature_at（静态基准 + 昼夜季节 + 天气偏移）",
+                "normalized_temperature",
+                w,
+                h,
+                &values,
+            )
         }
-        LayerId::Humidity => LayerGrid {
-            id,
-            status: LayerStatus::NotImplemented {
-                reason: "引擎环境场没有空气湿度字段（只有温度/光照/土壤水分）；\
-                         动态空气湿度属 P1，本阶段不伪造"
-                    .to_string(),
-            },
-            source: "none".to_string(),
-            unit: "normalized_humidity".to_string(),
-            width: w,
-            height: h,
-            min: 0.0,
-            max: 1.0,
-            values: vec![0; cells],
-            data_version: 0,
-        },
+        LayerId::Humidity => {
+            // 空气湿度必须来自引擎真实数据；动态环境未启用时显式标注，
+            // 不用土壤水分冒充（PRD §6.1）。
+            if !world.config().simulation_profile.dynamic_environment {
+                LayerGrid {
+                    id,
+                    status: LayerStatus::NotImplemented {
+                        reason: "动态环境未启用（simulation_profile.dynamic_environment=false）；\
+                                 空气湿度属 Stage 3 动态层"
+                            .to_string(),
+                    },
+                    source: "none".to_string(),
+                    unit: "normalized_humidity".to_string(),
+                    width: w,
+                    height: h,
+                    min: 0.0,
+                    max: 1.0,
+                    values: vec![0; cells],
+                    data_version: 0,
+                }
+            } else {
+                let values: Vec<f64> =
+                    (0..cells).map(|c| env.air_humidity_at(c)).collect();
+                grid_from_values(
+                    id,
+                    "env.air_humidity_at（区域水汽 + 温度 + 天气派生）",
+                    "normalized_humidity",
+                    w,
+                    h,
+                    &values,
+                )
+            }
+        }
         LayerId::SoilMoisture => {
-            let values: Vec<f64> = (0..cells).map(|c| env.moisture_at(c)).collect();
-            grid_from_values(id, "env.moisture_at（土壤水分）", "normalized_moisture", w, h, &values)
+            let values: Vec<f64> = (0..cells)
+                .map(|c| env.ambient_moisture_at(c))
+                .collect();
+            grid_from_values(
+                id,
+                "env.ambient_moisture_at（土壤储水派生）",
+                "normalized_moisture",
+                w,
+                h,
+                &values,
+            )
         }
         LayerId::Carbon => {
             // 碳以“大气 CO2 碳库（全局）+ 局部固碳潜力”表达：这里给出格级碎屑碳，

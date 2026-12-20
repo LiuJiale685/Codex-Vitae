@@ -724,7 +724,7 @@ mod tests {
     #[test]
     fn rejects_stale_version_declaration() {
         let broken = BASELINE.replace(
-            "\"sim_version\": \"0.2.0-stage1\"",
+            "\"sim_version\": \"0.3.0-stage3\"",
             "\"sim_version\": \"0.1.0-stage0\"",
         );
         let err = Stage1Baseline::from_json(&broken).unwrap_err();

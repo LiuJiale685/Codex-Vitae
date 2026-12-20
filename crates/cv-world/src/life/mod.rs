@@ -703,6 +703,11 @@ impl Population {
         self.organisms.values().map(|o| o.energy_reserve).sum()
     }
 
+    /// 全部个体体水合计（WU），用于水量账本（与干物质分账）。
+    pub fn water_total(&self) -> f64 {
+        self.organisms.values().map(|o| o.water_store).sum()
+    }
+
     /// 活体结构能合计。
     pub fn structural_energy_total(&self, density: &EnergyDensity) -> f64 {
         self.organisms

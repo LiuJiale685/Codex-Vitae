@@ -238,7 +238,7 @@ pub fn process_consumers(
                 continue;
             };
             let (temperature, moisture) = match env.cell_of_world(predator.x, predator.y) {
-                Some(c) => (env.temperature_at(c), env.moisture_at(c)),
+                Some(c) => (env.ambient_temperature_at(c), env.ambient_moisture_at(c)),
                 None => (1.0, 0.5),
             };
             let env_factor = super::environment_factor(&predator.genome, temperature, moisture);

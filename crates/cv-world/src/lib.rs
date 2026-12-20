@@ -17,4 +17,6 @@ pub mod reproduction;
 pub mod scheduler;
 pub mod snapshot;
 pub mod spatial;
+pub mod water;
+pub mod weather;
 pub mod world;

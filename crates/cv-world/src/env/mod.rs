@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::geo::{Geography, TerrainType};
 
+pub mod dynamic;
+
+pub use dynamic::{AstronomySample, DielParams, DynamicsParams, SeasonParams};
+
 /// 水分查表（按地形类型）。Stage 1 只用静态查表，不做土壤水分演算。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MoistureTable {
@@ -238,6 +242,25 @@ pub struct EnvironmentField {
     detritus_energy: Vec<f64>,
     /// 逐格是否陆地。用于繁殖落点与个体出生位置校验。
     land: Vec<bool>,
+    // ----- 动态层（Stage 3，ADR-0026/0027/0028）-----
+    /// 逐格动态温度（静态基准 + 昼夜季节 + 天气偏移）。
+    #[serde(default)]
+    ambient_temperature: Vec<f64>,
+    /// 逐格动态光照（静态基准 × 昼夜季节 × 天气乘子）。
+    #[serde(default)]
+    ambient_light: Vec<f64>,
+    /// 逐格动态水分指数 [0,1]（由土壤储水派生，供适宜度使用）。
+    #[serde(default)]
+    ambient_moisture: Vec<f64>,
+    /// 逐格空气湿度指数 [0,1]（由区域水汽 + 温度派生）。
+    #[serde(default)]
+    air_humidity: Vec<f64>,
+    /// 逐格土壤储水（水量单位 WU）。
+    #[serde(default)]
+    soil_water: Vec<f64>,
+    /// 逐格地表水（河/湖/海，水量单位 WU）。
+    #[serde(default)]
+    surface_water: Vec<f64>,
 }
 
 impl EnvironmentField {
@@ -300,6 +323,12 @@ impl EnvironmentField {
             width,
             height,
             sbl_per_cell,
+            ambient_temperature: temperature.clone(),
+            ambient_light: light.clone(),
+            ambient_moisture: moisture.clone(),
+            air_humidity: moisture.clone(),
+            soil_water: vec![0.0; n],
+            surface_water: vec![0.0; n],
             temperature,
             light,
             moisture,
@@ -339,6 +368,12 @@ impl EnvironmentField {
         Some(cy as usize * self.width as usize + cx as usize)
     }
 
+    /// 格索引换算为格坐标。
+    pub fn coords_of_cell(&self, cell: usize) -> (u32, u32) {
+        let w = self.width as usize;
+        ((cell % w) as u32, (cell / w) as u32)
+    }
+
     pub fn temperature_at(&self, cell: usize) -> f64 {
         self.temperature[cell]
     }
@@ -349,6 +384,195 @@ impl EnvironmentField {
 
     pub fn moisture_at(&self, cell: usize) -> f64 {
         self.moisture[cell]
+    }
+
+    /// 动态温度：静态基准 + 昼夜季节 + 天气偏移（ADR-0026/0027）。
+    pub fn ambient_temperature_at(&self, cell: usize) -> f64 {
+        self.ambient_temperature
+            .get(cell)
+            .copied()
+            .unwrap_or(self.temperature[cell])
+    }
+
+    /// 动态光照：静态基准 × 昼夜季节 × 天气乘子。
+    pub fn ambient_light_at(&self, cell: usize) -> f64 {
+        self.ambient_light
+            .get(cell)
+            .copied()
+            .unwrap_or(self.light[cell])
+    }
+
+    /// 动态水分指数 [0,1]（土壤储水派生）。
+    pub fn ambient_moisture_at(&self, cell: usize) -> f64 {
+        self.ambient_moisture
+            .get(cell)
+            .copied()
+            .unwrap_or(self.moisture[cell])
+    }
+
+    /// 空气湿度指数 [0,1]（由区域水汽与温度派生，非土壤水分）。
+    pub fn air_humidity_at(&self, cell: usize) -> f64 {
+        self.air_humidity
+            .get(cell)
+            .copied()
+            .unwrap_or(self.moisture[cell])
+    }
+
+    /// 土壤储水（WU）。
+    pub fn soil_water_at(&self, cell: usize) -> f64 {
+        self.soil_water.get(cell).copied().unwrap_or(0.0)
+    }
+
+    /// 地表水（WU）。
+    pub fn surface_water_at(&self, cell: usize) -> f64 {
+        self.surface_water.get(cell).copied().unwrap_or(0.0)
+    }
+
+    pub fn ambient_temperature_mut(&mut self) -> &mut [f64] {
+        &mut self.ambient_temperature
+    }
+
+    pub fn ambient_light_mut(&mut self) -> &mut [f64] {
+        &mut self.ambient_light
+    }
+
+    pub fn ambient_moisture_mut(&mut self) -> &mut [f64] {
+        &mut self.ambient_moisture
+    }
+
+    pub fn air_humidity_mut(&mut self) -> &mut [f64] {
+        &mut self.air_humidity
+    }
+
+    pub fn soil_water_mut(&mut self) -> &mut [f64] {
+        &mut self.soil_water
+    }
+
+    pub fn surface_water_mut(&mut self) -> &mut [f64] {
+        &mut self.surface_water
+    }
+
+    /// 静态水分指数（构建时查表值），用于水量初始化与迁移。
+    pub fn static_moisture_at(&self, cell: usize) -> f64 {
+        self.moisture[cell]
+    }
+
+    /// 旧快照/首次运行后修复动态层长度。缺失时用静态派生量补齐。
+    pub fn repair_dynamic_arrays(&mut self) {        let n = self.cell_count();
+        if self.ambient_temperature.len() != n {
+            self.ambient_temperature = self.temperature.clone();
+        }
+        if self.ambient_light.len() != n {
+            self.ambient_light = self.light.clone();
+        }
+        if self.ambient_moisture.len() != n {
+            self.ambient_moisture = self.moisture.clone();
+        }
+        if self.air_humidity.len() != n {
+            self.air_humidity = self.moisture.clone();
+        }
+        if self.soil_water.len() != n {
+            self.soil_water = vec![0.0; n];
+        }
+        if self.surface_water.len() != n {
+            self.surface_water = vec![0.0; n];
+        }
+    }
+
+    pub fn total_soil_water(&self) -> f64 {
+        self.soil_water.iter().sum()
+    }
+
+    pub fn total_surface_water(&self) -> f64 {
+        self.surface_water.iter().sum()
+    }
+
+    /// 昼夜季节与天气：把乘子/偏移写入动态层（不修改静态基准）。
+    pub fn apply_weather_astronomy(
+        &mut self,
+        tick: u64,
+        astro: &AstronomySample,
+        weather: &crate::weather::WeatherField,
+        weather_params: &crate::weather::WeatherParams,
+    ) {
+        let width = self.width;
+        let height = self.height;
+        for y in 0..height {
+            for x in 0..width {
+                let cell = y as usize * width as usize + x as usize;
+                let effect = weather.effect_at(x, y, tick, weather_params);
+                let temperature =
+                    self.temperature[cell] + astro.temperature_offset + effect.temperature_offset;
+                let light =
+                    (self.light[cell] * astro.light_multiplier * effect.light_multiplier)
+                        .clamp(0.0, 1.0);
+                self.ambient_temperature[cell] = temperature;
+                self.ambient_light[cell] = light;
+            }
+        }
+    }
+
+    /// 由区域水汽与土壤储水派生空气湿度指数与水分指数 [0,1]。
+    pub fn update_humidity_and_moisture(
+        &mut self,
+        tick: u64,
+        vapor: &[f64],
+        params: &crate::water::WaterParams,
+        weather: &crate::weather::WeatherField,
+        weather_params: &crate::weather::WeatherParams,
+    ) {
+        let width = self.width;
+        let height = self.height;
+        let region_cells = params.region_cells.max(1);
+        let region_side = weather.region_side().max(1);
+        let initial_vapor = params.initial_vapor_per_region.max(1.0);
+        for y in 0..height {
+            for x in 0..width {
+                let cell = y as usize * width as usize + x as usize;
+                let region = ((y / region_cells).min(region_side - 1) * region_side
+                    + (x / region_cells).min(region_side - 1)) as usize;
+                let vapor_ratio = (vapor.get(region).copied().unwrap_or(0.0) / initial_vapor)
+                    .clamp(0.0, 1.0);
+                let effect = weather.effect_at(x, y, tick, weather_params);
+                let temperature = self.ambient_temperature[cell].clamp(0.0, 2.0) / 2.0;
+                let humidity = (0.25 + 0.35 * vapor_ratio + 0.25 * temperature
+                    + effect.humidity_bias)
+                    .clamp(0.0, 1.0);
+                self.air_humidity[cell] = humidity;
+                let moisture = if self.land[cell] {
+                    (self.soil_water[cell] / params.soil_capacity_per_cell.max(1e-9))
+                        .clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                self.ambient_moisture[cell] = moisture;
+            }
+        }
+    }
+
+    /// 动态层（温度/光照/水分/空气湿度/土壤与地表水）指纹。
+    pub fn dynamic_hash(&self) -> u64 {
+        use cv_core::hash::StableHasher;
+        let mut h = StableHasher::new().domain("cv.env.dynamic");
+        for v in &self.ambient_temperature {
+            h.write_f64(*v);
+        }
+        for v in &self.ambient_light {
+            h.write_f64(*v);
+        }
+        for v in &self.ambient_moisture {
+            h.write_f64(*v);
+        }
+        for v in &self.air_humidity {
+            h.write_f64(*v);
+        }
+        for v in &self.soil_water {
+            h.write_f64(*v);
+        }
+        for v in &self.surface_water {
+            h.write_f64(*v);
+        }
+        h.finish()
     }
 
     pub fn atmosphere_co2_c(&self) -> f64 {
@@ -569,6 +793,16 @@ impl EnvironmentField {
                 count += 1;
             }
         }
+        for v in &self.soil_water {
+            if *v < 0.0 {
+                count += 1;
+            }
+        }
+        for v in &self.surface_water {
+            if *v < 0.0 {
+                count += 1;
+            }
+        }
         count
     }
 
@@ -628,6 +862,12 @@ impl EnvironmentField {
             width,
             height,
             sbl_per_cell,
+            ambient_temperature: temperature.clone(),
+            ambient_light: light.clone(),
+            ambient_moisture: moisture.clone(),
+            air_humidity: moisture.clone(),
+            soil_water: vec![0.0; n],
+            surface_water: vec![0.0; n],
             temperature,
             light,
             moisture,

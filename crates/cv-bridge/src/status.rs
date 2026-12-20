@@ -83,10 +83,16 @@ pub struct EnvCellInfo {
     /// 归一化模拟温度（非摄氏度）。
     pub temperature: f64,
     pub light: f64,
-    /// 土壤水分（归一化）。
+    /// 土壤水分（归一化；动态环境启用时由土壤储水派生）。
     pub soil_moisture: f64,
-    /// 空气湿度：引擎无此字段，必须显式标注而不是拿土壤水分代替。
+    /// 空气湿度（归一化）；动态环境未启用时为 None。
+    pub air_humidity: Option<f64>,
+    /// 空气湿度口径说明（未实现时明确标注，不用土壤水分冒充）。
     pub humidity_status: String,
+    /// 土壤储水（WU）；动态环境未启用时为 0。
+    pub soil_water: f64,
+    /// 该格区域天气（类型 + 强度）；未启用时为晴朗 0。
+    pub weather: String,
     pub available_n: f64,
     pub available_p: f64,
     pub detritus_c: f64,
@@ -120,15 +126,28 @@ pub fn env_cell(world: &World, x: u32, y: u32) -> Option<EnvCellInfo> {
         }
     }
     let _ = sbl;
+    let dynamic = world.config().simulation_profile.dynamic_environment;
+    let (weather_kind, weather_intensity) = world.weather().kind_intensity_at(x, y);
     Some(EnvCellInfo {
         x,
         y,
         terrain,
         is_land: env.is_land_cell(cell),
-        temperature: env.temperature_at(cell),
-        light: env.light_at(cell),
-        soil_moisture: env.moisture_at(cell),
-        humidity_status: "not_implemented（引擎无空气湿度字段）".to_string(),
+        temperature: env.ambient_temperature_at(cell),
+        light: env.ambient_light_at(cell),
+        soil_moisture: env.ambient_moisture_at(cell),
+        air_humidity: if dynamic {
+            Some(env.air_humidity_at(cell))
+        } else {
+            None
+        },
+        humidity_status: if dynamic {
+            "measured（env.air_humidity_at：区域水汽 + 温度 + 天气派生）".to_string()
+        } else {
+            "not_implemented（动态环境未启用）".to_string()
+        },
+        soil_water: env.soil_water_at(cell),
+        weather: format!("{}（强度 {:.2}）", weather_kind.as_str(), weather_intensity),
         available_n: env.available_n_at(cell),
         available_p: env.available_p_at(cell),
         detritus_c: env.detritus_c_at(cell),

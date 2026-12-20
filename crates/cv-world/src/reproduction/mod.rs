@@ -526,6 +526,16 @@ pub fn process_reproduction(
             continue;
         }
 
+        // 后代体水来自亲代体水：按亲代当前库存分摊，绝不为零而凭空造水。
+        // 水量账本（LEDGER-005）要求这一转移闭合；不足时后代体水按实际可支付量缩减。
+        let child_count = produced.len() as f64;
+        let water_per_child = if child_count > 0.0 {
+            (parent_a.water_store / child_count).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let total_water_need = water_per_child * child_count;
+
         // 通过全部校验：实际扣减亲代，写入后代。
         let stoich: &Stoichiometry = &ecology.stoichiometry;
         if let Some(p) = population.get_mut(id) {
@@ -534,6 +544,7 @@ pub fn process_reproduction(
             p.element_n -= elements.n;
             p.element_p -= elements.p;
             p.energy_reserve -= total_reserve_need;
+            p.water_store -= total_water_need;
             p.last_reproduction_tick = Some(tick);
             p.sync_derived(stoich, allometry);
         }
@@ -562,7 +573,7 @@ pub fn process_reproduction(
                 time,
                 stoich,
                 reserve,
-                1.0,
+                water_per_child,
             );
             population.insert(child);
             // 空间索引：插入失败（越界）不应发生，坐标已钳制在界内。

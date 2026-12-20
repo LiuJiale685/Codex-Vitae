@@ -25,7 +25,7 @@ use cv_core::hash::StableHasher;
 use cv_core::{
     AllometryCoefficients, GenomeModules, GenomeV0, InitialWorldParams, MutationProfile, OrganismId,
     OrganismIdAllocator, RngRegistry, SimulationProfile, TimeProfile, UnitProfile, WorldBounds,
-    WorldConfig, WorldGenerationConfig, WorldGenerationStyle,
+    WorldConfig, WorldGenerationConfig, WorldGenerationStyle, SCHEMA_VERSION, SIM_VERSION,
 };
 
 use crate::geo::{FlowDir, Geography, LakeRecord, TerrainType, WatershedRecord};
@@ -40,15 +40,25 @@ pub const SNAPSHOT_MAGIC: &[u8; 8] = b"CVITSNAP";
 /// v2 → v3：新增 `identity` 段（展示名历史 / 关注 / 收藏，ADR-0023）。
 /// v2 档仍可读取：`identity` 段缺失时用空注册表 + 自动名派生补齐，
 /// 不重建 ID、不改写既有档案。
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 3;
+///
+/// v3 → v4：Stage 3 新增动态环境/天气/水量账本/行为/漏斗/发育模式/灾害/播报
+/// （ADR-0025~0030）。v2/v3 档走注册迁移：缺失字段按 `serde(default)` 补默认值，
+/// 环境湿度由静态水分表派生，水量账本以「初值 = 当前」起步，因此迁移后残差从 0 开始。
+/// 迁移只补字段与版本，不重编号 ID、不改写亲子边与历史事件。
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 4;
 
 /// 仍然可读的最低容器版本（v1 缺少生态状态，明确拒绝）。
 pub const SNAPSHOT_MIN_READABLE_VERSION: u32 = 2;
+
+/// 允许走迁移的旧容器版本（v2 / v3）。列表之外的旧档一律拒绝。
+pub const SNAPSHOT_MIGRATABLE_VERSIONS: [u32; 2] = [2, 3];
 
 /// 快照元信息（不写回世界，用于报告与校验）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SnapshotMeta {
     pub format_version: u32,
+    /// 由旧容器迁移而来时的原格式版本；当前格式为 `None`。
+    pub migrated_from: Option<u32>,
     pub schema_version: u32,
     pub sim_version: String,
     pub world_id: String,
@@ -142,6 +152,28 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
     let expected_checksum = r.u64().map_err(stringify_err)?;
     let payload = r.raw_bytes(payload_len).map_err(stringify_err)?;
 
+    // 当前格式必须与编译期版本严格一致；旧格式只允许注册过的迁移路径。
+    let is_current_format = format_version == SNAPSHOT_FORMAT_VERSION;
+    if is_current_format {
+        if schema_version != SCHEMA_VERSION {
+            return Err(format!(
+                "快照 schema_version = {schema_version}，当前构建为 {SCHEMA_VERSION}；\
+                 当前格式快照不做隐式降级，请使用对应版本的构建或从旧档迁移"
+            ));
+        }
+        if sim_version != SIM_VERSION {
+            return Err(format!(
+                "快照 sim_version = `{sim_version}`，当前构建为 `{SIM_VERSION}`；\
+                 模拟语义不一致的当前格式快照不得加载"
+            ));
+        }
+    } else if !SNAPSHOT_MIGRATABLE_VERSIONS.contains(&format_version) {
+        return Err(format!(
+            "快照格式 {format_version} 没有注册迁移路径；可迁移版本为 \
+             {SNAPSHOT_MIGRATABLE_VERSIONS:?}"
+        ));
+    }
+
     if payload.len() != payload_len {
         return Err(format!(
             "快照 payload 长度不符：声明 {payload_len}，实际 {}",
@@ -165,6 +197,12 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
         return Err(format!(
             "schema_version 不一致：快照 {schema_version} vs 配置 {}",
             config.schema_version
+        ));
+    }
+    if is_current_format && config.sim_version != sim_version {
+        return Err(format!(
+            "sim_version 不一致：快照头 `{sim_version}` vs 配置 `{}`",
+            config.sim_version
         ));
     }
 
@@ -225,8 +263,18 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
         world.restore_identity(identity)?;
     }
     world.rebuild_caches()?;
+    // 旧档迁移完成后，世界以当前版本运行：再次保存时写出当前 header，
+    // 否则会出现「v4 容器 + 旧 sim_version」这种自相矛盾的存档。
+    if !is_current_format {
+        world.adopt_current_versions();
+    }
     let meta = SnapshotMeta {
         format_version,
+        migrated_from: if is_current_format {
+            None
+        } else {
+            Some(format_version)
+        },
         schema_version,
         sim_version,
         world_id: world.config().world_id.clone(),
@@ -274,6 +322,7 @@ pub fn save_snapshot<P: AsRef<Path>>(world: &World, path: P) -> Result<SnapshotM
     let checksum = r.u64().map_err(stringify_err)?;
     Ok(SnapshotMeta {
         format_version,
+        migrated_from: None,
         schema_version,
         sim_version,
         world_id: world.config().world_id.clone(),
@@ -628,6 +677,15 @@ pub(crate) struct Stage1State {
     #[serde(default)]
     pub(crate) max_population: u32,
     pub(crate) safety_net: crate::env::SafetyNetParams,
+    /// 动态环境参数（Stage 3，diel/season/weather/water）；旧档缺失时回落默认值。
+    #[serde(default)]
+    pub(crate) dynamics: crate::env::DynamicsParams,
+    /// 天气场（区域级）。
+    #[serde(default)]
+    pub(crate) weather: crate::weather::WeatherField,
+    /// 水量状态（区域水汽 + 通量累计）。
+    #[serde(default)]
+    pub(crate) water: crate::water::WaterState,
     pub(crate) ledger: crate::ledger::Ledger,
     pub(crate) organisms: crate::life::Population,
     pub(crate) archive: crate::archive::Archive,
@@ -647,6 +705,9 @@ fn write_stage1_state(w: &mut BinaryWriter, world: &World) {
         ledger_policy: *world.ledger_policy(),
         max_population: world.max_population(),
         safety_net: *world.safety_net_params(),
+        dynamics: *world.dynamics_params(),
+        weather: world.weather().clone(),
+        water: world.water().clone(),
         ledger: world.ledger().clone(),
         organisms: world.organisms().clone(),
         archive: world.archive().clone(),

@@ -91,6 +91,12 @@ pub struct World {
     ledger_policy: LedgerPolicy,
     /// 外部背景补给（安全网）。默认关闭，开启后全部投放量登记为外部输入。
     safety_net: crate::env::SafetyNetParams,
+    /// 动态环境参数总成（diel/season/weather/water）。
+    dynamics: crate::env::DynamicsParams,
+    /// 天气场（区域级，进快照）。
+    weather: crate::weather::WeatherField,
+    /// 水量状态（区域水汽 + 通量累计，进快照）。
+    water: crate::water::WaterState,
     /// 活体容量上限（POP-001 硬上限）。`u32::MAX` 表示不限制。
     ///
     /// 该值来自基线配置的 `population.max_count`。历史实现只解析、不执行，
@@ -148,6 +154,10 @@ pub struct WorldBuildOptions {
     pub ledger_policy: LedgerPolicy,
     /// 外部背景补给（安全网，默认关闭）。
     pub safety_net: crate::env::SafetyNetParams,
+    /// 动态环境参数总成（diel/season/weather/water）。Stage 3 原型默认。
+    pub dynamics: crate::env::DynamicsParams,
+    /// 是否启用动态环境（昼夜/季节/天气/水量）。默认 false，保持 Stage 0–2 语义。
+    pub dynamic_environment: bool,
     /// 初始资源池分布（默认按格投放 20 N / 4 P）。
     ///
     /// 提供该入口是为了让「单一元素限制」可通过对照实验验证（TEST-004~006），
@@ -176,6 +186,8 @@ impl WorldBuildOptions {
             archetype_mix: ArchetypeMix::defaults(),
             ledger_policy: LedgerPolicy::default(),
             safety_net: crate::env::SafetyNetParams::default(),
+            dynamics: crate::env::DynamicsParams::default(),
+            dynamic_environment: false,
             initial_pools: InitialPools::default(),
             atmosphere_c: DEFAULT_ATMOSPHERE_CO2_C,
             max_population: 0,
@@ -249,6 +261,18 @@ impl WorldBuildOptions {
         self
     }
 
+    /// 覆盖动态环境参数（diel/season/weather/water）。
+    pub fn with_dynamics(mut self, dynamics: crate::env::DynamicsParams) -> Self {
+        self.dynamics = dynamics;
+        self
+    }
+
+    /// 启用/禁用动态环境（昼夜、季节、天气、水量）。
+    pub fn with_dynamic_environment(mut self, enabled: bool) -> Self {
+        self.dynamic_environment = enabled;
+        self
+    }
+
     /// 覆盖初始资源池分布。
     pub fn with_initial_pools(mut self, initial_pools: InitialPools) -> Self {
         self.initial_pools = initial_pools;
@@ -303,7 +327,9 @@ fn validate_archetype_mix(mix: &[ArchetypeMix; 5]) -> Result<(), String> {
 impl World {
     /// 依据配置生成世界。
     pub fn build(options: WorldBuildOptions) -> Result<Self, String> {
-        let config = options.config;
+        let mut config = options.config;
+        config.simulation_profile.dynamic_environment =
+            config.simulation_profile.dynamic_environment || options.dynamic_environment;
         config.validate()?;
         options.ecology.validate()?;
         options.allometry.validate()?;
@@ -313,6 +339,7 @@ impl World {
         options.ledger_policy.validate()?;
         validate_archetype_mix(&options.archetype_mix)?;
         options.safety_net.validate()?;
+        options.dynamics.validate()?;
         options.initial_pools.validate()?;
         options.naming_rule.validate()?;
         if !options.atmosphere_c.is_finite() || options.atmosphere_c < 0.0 {
@@ -340,13 +367,44 @@ impl World {
         );
 
         let environment_params = options.environment;
-        let environment = EnvironmentField::build(
+        let mut environment = EnvironmentField::build(
             &generated.geography,
             &environment_params,
             &options.initial_pools,
             options.atmosphere_c,
             config.unit_profile.sbl_per_cell,
         )?;
+        let dynamics = options.dynamics;
+        let weather = crate::weather::WeatherField::new(
+            environment.width(),
+            environment.height(),
+            &dynamics.weather,
+        );
+        let water = if config.simulation_profile.dynamic_environment {
+            let (env_w, env_h) = (environment.width(), environment.height());
+            crate::water::WaterState::new(&mut environment, env_w, env_h, &dynamics.water)
+        } else {
+            crate::water::WaterState::default()
+        };
+        // 动态环境在 Tick 0 就与公式一致：否则第一个 Tick 会出现「初始静态值 → 午夜值」跳变。
+        // 水汽库已由 `WaterState::new` 初始化，可在此派生空气湿度。
+        if config.simulation_profile.dynamic_environment {
+            let ticks_per_day = config.time_profile.ticks_per_sim_day.max(1);
+            let astro = crate::env::dynamic::sample(
+                0,
+                ticks_per_day,
+                &dynamics.diel,
+                &dynamics.season,
+            );
+            environment.apply_weather_astronomy(0, &astro, &weather, &dynamics.weather);
+            environment.update_humidity_and_moisture(
+                0,
+                water.vapor(),
+                &dynamics.water,
+                &weather,
+                &dynamics.weather,
+            );
+        }
 
         let ecology = options.ecology;
         let allometry = options.allometry;
@@ -379,6 +437,9 @@ impl World {
             archetype_mix,
             ledger_policy,
             safety_net,
+            dynamics,
+            weather,
+            water,
             max_population: if options.max_population == 0 {
                 u32::MAX
             } else {
@@ -424,6 +485,8 @@ impl World {
         );
         let rng = RngRegistry::derive_all(config.seed);
         let world_namespace = OrganismIdAllocator::world_namespace_from_seed(config.seed);
+        let width = geography.width;
+        let height = geography.height;
         let environment = EnvironmentField::build(
             &geography,
             &EnvironmentFieldParams::default(),
@@ -452,6 +515,13 @@ impl World {
             archetype_mix: ArchetypeMix::defaults(),
             ledger_policy: LedgerPolicy::default(),
             safety_net: crate::env::SafetyNetParams::default(),
+            dynamics: crate::env::DynamicsParams::default(),
+            weather: crate::weather::WeatherField::new(
+                width,
+                height,
+                &crate::weather::WeatherParams::default(),
+            ),
+            water: crate::water::WaterState::default(),
             max_population: u32::MAX,
             last_reproduction: None,
             recent_births: Vec::new(),
@@ -468,6 +538,15 @@ impl World {
 
     pub fn config(&self) -> &WorldConfig {
         &self.config
+    }
+
+    /// 旧快照迁移完成后把配置版本字段升级为当前构建的版本。
+    ///
+    /// 只改版本声明，不改任何模拟参数：避免「v4 容器 + 旧 sim_version」
+    /// 的存档在下次加载时被版本校验拒绝（ADR-0025）。
+    pub(crate) fn adopt_current_versions(&mut self) {
+        self.config.sim_version = cv_core::SIM_VERSION.to_string();
+        self.config.schema_version = cv_core::SCHEMA_VERSION;
     }
 
     pub fn geography(&self) -> &Geography {
@@ -533,6 +612,29 @@ impl World {
     /// 环境场构建参数（只读）。
     pub fn environment_params(&self) -> &crate::env::EnvironmentFieldParams {
         &self.environment_params
+    }
+
+    /// 动态环境参数总成（diel/season/weather/water）。
+    pub fn dynamics_params(&self) -> &crate::env::DynamicsParams {
+        &self.dynamics
+    }
+
+    /// 天气场（区域级，只读）。
+    pub fn weather(&self) -> &crate::weather::WeatherField {
+        &self.weather
+    }
+
+    /// 水量状态（区域水汽 + 通量累计，只读）。
+    pub fn water(&self) -> &crate::water::WaterState {
+        &self.water
+    }
+
+    /// 当前世界水量总量（水汽 + 土壤 + 地表 + 生物体水）。
+    pub fn total_water(&self) -> f64 {
+        self.water.total_vapor()
+            + self.environment.total_soil_water()
+            + self.environment.total_surface_water()
+            + self.organisms.water_total()
     }
 
     pub fn ledger(&self) -> &Ledger {
@@ -846,6 +948,8 @@ impl World {
         let elements = self.total_elements();
         let energy = self.total_energy();
         self.ledger = Ledger::new(elements, energy);
+        // 水量账本从当前水库合计起算：初始库存与期末库存同一口径，残差为 0。
+        self.ledger.water = crate::ledger::WaterLedger::new(self.total_water());
         self.last_balance = None;
         self.ledger_violations.clear();
     }
@@ -890,7 +994,13 @@ impl World {
         self.ticks_executed += 1;
 
         phase_log.push(TickPhase::Environment);
-        let mut changes = self.advance_age();
+        // Stage 3 子阶段：昼夜季节 → 天气 → 水量 → 空气湿度（顺序固定，ADR-0026/0027/0028）。
+        let mut changes = if self.config.simulation_profile.dynamic_environment {
+            self.advance_environment_dynamics()
+        } else {
+            0
+        };
+        changes += self.advance_age();
 
         phase_log.push(TickPhase::Life);
         // 安全网投放必须先于生命阶段：让本 Tick 追加的碎屑可被分解者取用，
@@ -951,6 +1061,51 @@ impl World {
             .record_external_input(&ElementTotals::new(c, n, p));
         // 元素与能量必须同源登记：只投元素会让分解者凭空造出结构能。
         self.ledger.energy.record_external_input(energy);
+        1
+    }
+
+    /// 动态环境子阶段：天体采样 → 天气推进 → 水量结算 → 空气湿度派生。
+    ///
+    /// 只在实际启用动态环境时调用；所有随机性来自 `Environment` 子流。
+    fn advance_environment_dynamics(&mut self) -> u32 {
+        let ticks_per_day = self.config.time_profile.ticks_per_sim_day.max(1);
+        let astro = crate::env::dynamic::sample(
+            self.tick,
+            ticks_per_day,
+            &self.dynamics.diel,
+            &self.dynamics.season,
+        );
+        self.weather.advance(
+            self.tick,
+            &self.dynamics.weather,
+            self.rng.stream_mut(RngStreamId::Environment),
+            astro.temperature_offset,
+        );
+        self.environment.apply_weather_astronomy(
+            self.tick,
+            &astro,
+            &self.weather,
+            &self.dynamics.weather,
+        );
+        let boundary_in = self.water.settle(
+            &mut self.environment,
+            &self.geography,
+            &mut self.organisms,
+            &self.weather,
+            &self.dynamics.weather,
+            &self.dynamics.water,
+            self.tick,
+        );
+        if boundary_in > 0.0 {
+            self.ledger.water.record_external_input(boundary_in);
+        }
+        self.environment.update_humidity_and_moisture(
+            self.tick,
+            self.water.vapor(),
+            &self.dynamics.water,
+            &self.weather,
+            &self.dynamics.weather,
+        );
         1
     }
 
@@ -1090,7 +1245,16 @@ impl World {
             // `organisms` 里，导致每 Tick 的遍历成本随「累计死亡数」线性增长：
             // 实测 10,000 Tick 时活体 3,422 有 121 Tick/s，20,000 Tick 时活体
             // 仅 1,360 却掉到 40 Tick/s。档案与事件已独立留档，删除不影响历史。
-            self.organisms.remove(e.organism_id);
+            if let Some(dead) = self.organisms.remove(e.organism_id) {
+                // 体水回土壤/地表，保持水量账本闭合（LEDGER-005）。
+                // 动态环境关闭时同样执行：否则死亡个体的体水会从水库合计里消失。
+                self.water.release_organism_water(
+                    &mut self.environment,
+                    dead.x,
+                    dead.y,
+                    dead.water_store,
+                );
+            }
         }
         changes += mortality_stats.died as u32;
         changes
@@ -1101,6 +1265,7 @@ impl World {
         let elements = self.total_elements();
         self.ledger.elements.update_current(elements);
         self.ledger.energy.update_current(self.total_energy());
+        self.ledger.water.update_current(self.total_water());
         self.ledger.negative_pool_events = self.environment.negative_pool_count() as u64;
 
         let balance = self.ledger.settle(self.ledger_policy.epsilon);
@@ -1221,6 +1386,9 @@ impl World {
         h.write_u64(self.organisms.state_hash());
         h.write_u64(self.environment.static_field_hash());
         h.write_u64(self.environment.pools_hash());
+        h.write_u64(self.environment.dynamic_hash());
+        h.write_u64(self.weather.state_hash());
+        h.write_u64(self.water.state_hash());
         let totals = self.total_elements();
         h.write_f64(totals.c);
         h.write_f64(totals.n);
@@ -1520,6 +1688,9 @@ impl World {
             state.max_population
         };
         self.safety_net = state.safety_net;
+        self.dynamics = state.dynamics;
+        self.weather = state.weather;
+        self.water = state.water;
         self.ledger = state.ledger;
         self.organisms = state.organisms;
         self.archive = state.archive;
@@ -1541,6 +1712,25 @@ impl World {
                 self.config.map_width,
                 self.config.map_height
             ));
+        }
+
+        // 旧档（v2/v3）没有动态层与水量状态：补齐数组并按当前库存重建水量基线。
+        self.environment.repair_dynamic_arrays();
+        if self.config.simulation_profile.dynamic_environment {
+            self.weather.repair(
+                self.config.map_width,
+                self.config.map_height,
+                &self.dynamics.weather,
+            );
+            self.water.repair(
+                &mut self.environment,
+                self.config.map_width,
+                self.config.map_height,
+                &self.dynamics.water,
+            );
+        }
+        if self.ledger.water.initial == 0.0 && self.ledger.water.current == 0.0 {
+            self.ledger.water = crate::ledger::WaterLedger::new(self.total_water());
         }
         Ok(())
     }

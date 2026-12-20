@@ -319,6 +319,8 @@ impl IdentityRegistry {
         let mut h = StableHasher::new().domain("cv.identity.registry");
         h.write_bytes(self.rule.vocabulary_id.as_bytes());
         h.write_u32(self.rule.digits);
+        h.write_bytes(self.rule.number_separator.as_bytes());
+        h.write_u32(self.rule.max_name_len as u32);
         for (id, entries) in &self.names {
             h.write_u64(id.raw());
             for e in entries {

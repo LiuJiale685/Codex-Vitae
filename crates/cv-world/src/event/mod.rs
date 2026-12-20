@@ -170,6 +170,8 @@ pub struct EventLog {
     ///
     /// 不进入序列化：恢复时由 `rebuild_indexes()` 从 `records` 重建，
     /// 避免 JSON 不支持的元组键，也避免存档里出现可推导的冗余。
+    /// **容量与 `records` 同步**：环形淘汰一条事件就移除它的键，
+    /// 因此索引大小恒 ≤ `max_events`，不会随长跑增长。
     #[serde(skip)]
     seen_keys: BTreeMap<(u64, EventKind, u64), u64>,
 }
@@ -231,7 +233,12 @@ impl EventLog {
             hypotheses,
         });
         if self.records.len() > self.max_events {
-            self.records.remove(0);
+            // 去重索引必须与环形缓冲同步淘汰：否则 100k Tick 长跑时
+            // `seen_keys` 会按累计事件数无界增长（Stage 2 复检缺陷 #2）。
+            // 被淘汰的事件已不可能被重放（Tick 只增不减），移除其键是安全的。
+            let evicted = self.records.remove(0);
+            let primary = evicted.entity_refs.first().map(|id| id.raw()).unwrap_or(0);
+            self.seen_keys.remove(&(evicted.tick, evicted.kind, primary));
         }
         event_id
     }
@@ -378,6 +385,8 @@ mod tests {
         assert_eq!(log.count_of(EventKind::Death), 20);
         // 保留的是最近 4 条。
         assert_eq!(log.records()[3].tick, 19);
+        // 去重索引与环形缓冲同步淘汰，不得随累计事件数增长。
+        assert_eq!(log.seen_keys.len(), 4);
     }
 
     #[test]

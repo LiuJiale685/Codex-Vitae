@@ -96,9 +96,9 @@ pub fn process_producers(
         };
 
         // ---- 固碳 ----
-        let temperature = env.temperature_at(cell);
-        let moisture = env.moisture_at(cell);
-        let light = env.light_at(cell);
+        let temperature = env.ambient_temperature_at(cell);
+        let moisture = env.ambient_moisture_at(cell);
+        let light = env.ambient_light_at(cell);
         let env_factor = environment_factor(&organism.genome, temperature, moisture);
         let light_factor = light / (light + producer.light_half_saturation);
         let water_factor = moisture.max(producer.min_water_factor);

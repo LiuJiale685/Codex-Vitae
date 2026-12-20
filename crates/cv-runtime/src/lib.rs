@@ -1,4 +1,4 @@
-﻿//! 引擎线程、双缓冲发布、命令队列与实测指标（ADR-0020 / ADR-0021）。
+//! 引擎线程、双缓冲发布、命令队列与实测指标（ADR-0020 / ADR-0021）。
 //!
 //! 线程模型：
 //! ```text
@@ -250,15 +250,30 @@ impl EngineHandle {
         let seq = envelope.seq;
         let kind = envelope.command.kind().to_string();
         let (tx, rx) = std::sync::mpsc::channel();
-        if self.tx.send(Input::Command(envelope, tx)).is_err() {
-            return CommandResult {
-                seq,
-                kind,
-                accepted: false,
-                code: "engine_stopped".to_string(),
-                message: "引擎线程已停止".to_string(),
-                applied_at_tick: 0,
-            };
+        // 不用阻塞 `send`：队列满时必须立刻返回稳定拒绝码，
+        // 否则 `queue_full` 永远不可达，UI 线程会被引擎拖住（Stage 2 复检缺陷）。
+        match self.tx.try_send(Input::Command(envelope, tx)) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                return CommandResult {
+                    seq,
+                    kind,
+                    accepted: false,
+                    code: "queue_full".to_string(),
+                    message: "命令队列已满，请稍后重试".to_string(),
+                    applied_at_tick: 0,
+                }
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                return CommandResult {
+                    seq,
+                    kind,
+                    accepted: false,
+                    code: "engine_stopped".to_string(),
+                    message: "引擎线程已停止".to_string(),
+                    applied_at_tick: 0,
+                }
+            }
         }
         match rx.recv_timeout(Duration::from_secs(5)) {
             Ok(result) => result,
@@ -276,14 +291,26 @@ impl EngineHandle {
     /// 只读查询，在提交点执行；超时返回错误响应而不是挂死 UI。
     pub fn query(&self, query: Query) -> QueryResult {
         let (tx, rx) = std::sync::mpsc::channel();
-        if self.tx.send(Input::Query(query, tx)).is_err() {
-            return QueryResult {
-                response: QueryResponse::Error {
-                    message: "引擎线程已停止".to_string(),
-                },
-                query_ms: 0.0,
-                tick: 0,
-            };
+        match self.tx.try_send(Input::Query(query, tx)) {
+            Ok(()) => {}
+            Err(std::sync::mpsc::TrySendError::Full(_)) => {
+                return QueryResult {
+                    response: QueryResponse::Error {
+                        message: "查询队列已满（engine busy）".to_string(),
+                    },
+                    query_ms: 0.0,
+                    tick: 0,
+                }
+            }
+            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                return QueryResult {
+                    response: QueryResponse::Error {
+                        message: "引擎线程已停止".to_string(),
+                    },
+                    query_ms: 0.0,
+                    tick: 0,
+                }
+            }
         }
         match rx.recv_timeout(Duration::from_secs(5)) {
             Ok(result) => result,
@@ -299,7 +326,8 @@ impl EngineHandle {
 
     /// 前端回读渲染帧率（只用于显示，不进入模拟）。
     pub fn set_render_fps(&self, fps: f64) {
-        let _ = self.tx.send(Input::RenderFps(fps));
+        // 渲染帧率只是展示指标，队列满时直接丢弃，不阻塞 UI。
+        let _ = self.tx.try_send(Input::RenderFps(fps));
     }
 
     pub fn shutdown(mut self) {
@@ -308,7 +336,8 @@ impl EngineHandle {
 
     fn stop_internal(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        let _ = self.tx.send(Input::Shutdown);
+        // 停止信号只是唤醒手段：队列满也不阻塞退出，循环用 stop 标志判定终止。
+        let _ = self.tx.try_send(Input::Shutdown);
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
@@ -481,6 +510,7 @@ fn engine_loop(
                         &last_validation_ctx,
                         &mut layer_cache,
                         &mut layer_versions,
+                        fatal.as_deref(),
                     );
                     if result.accepted {
                         last_seq = envelope.seq;
@@ -533,6 +563,10 @@ fn engine_loop(
             if capped > 0 {
                 let budget = Duration::from_millis(cfg.tick_budget_ms.max(1));
                 let batch_started = Instant::now();
+                // 批前备份：panic 时回滚到本批起点（起点本身是完整提交 Tick）。
+                // 每批只克隆一次（≤ max_ticks_per_batch），不是每 Tick 克隆；
+                // 成本在 Stage 3 证据报告中实测。克隆失败不可能发生（World: Clone）。
+                let mut rollback = Some(world.clone());
                 let mut done = 0u64;
                 while done < capped {
                     if done > 0 && batch_started.elapsed() >= budget {
@@ -551,13 +585,21 @@ fn engine_loop(
                             done += 1;
                         }
                         Err(payload) => {
-                            // 模拟不变量被破坏：停止推进并保留最后一个完整 Tick（PRD §7.2）。
+                            // 模拟不变量被破坏：回滚本批已推进的 Tick，只保留最后一个
+                            // 完整提交的批次起点（PRD §7.2），随后停止推进。
+                            if let Some(backup) = rollback.take() {
+                                world = backup;
+                            }
                             fatal = Some(panic_message(payload));
                             world.scheduler_mut().control_mut().pause();
+                            last_autosave_tick = world.tick();
+                            advanced = 0;
+                            tick_accumulator = 0.0;
                             break;
                         }
                     }
                 }
+                drop(rollback);
                 tick_accumulator -= done as f64;
                 // 高倍率下积压过多时丢弃累计量，避免“补偿性冲刺”掩盖吞吐不足。
                 if tick_accumulator > (cfg.max_ticks_per_batch as f64) * 4.0 {
@@ -592,7 +634,8 @@ fn engine_loop(
         }
 
         // ---- 自动快照（可选）----
-        if cfg.autosave_interval_ticks > 0 {
+        // fatal 状态下禁止写盘：此时世界可能不可信，覆盖最后一个有效快照是灾难（PRD §7.2）。
+        if fatal.is_none() && cfg.autosave_interval_ticks > 0 {
             if let Some(path) = &cfg.autosave_path {
                 if world.tick().saturating_sub(last_autosave_tick) >= cfg.autosave_interval_ticks {
                     // 无论成败都推进调度点，避免失败时每次迭代重试刷盘；
@@ -697,6 +740,7 @@ fn apply_command(
     ctx: &ValidationContext,
     layer_cache: &mut HashMap<LayerId, LayerGrid>,
     layer_versions: &mut Vec<(String, u64, String)>,
+    fatal: Option<&str>,
 ) -> CommandResult {
     let seq = envelope.seq;
     let kind = envelope.command.kind();
@@ -721,10 +765,13 @@ fn apply_command(
         }
         EngineCommand::StepOnce => {
             // 单步语义：无论是否暂停都推进 1 Tick；由循环在提交点执行。
+            // 单步同样需要回滚能力：panic 后世界必须回到推进前状态。
+            let backup = world.clone();
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 world.tick_once();
             }));
             if let Err(payload) = outcome {
+                *world = backup;
                 world.scheduler_mut().control_mut().pause();
                 return reject(
                     "fatal_error",
@@ -771,6 +818,14 @@ fn apply_command(
             world.set_favorite(id, *on);
         }
         EngineCommand::SaveSnapshot { path } => {
+            // fatal 状态下世界可能处于「半提交」语义边界：禁止把不可信状态写盘，
+            // 否则最后一个有效快照会被覆盖（PRD §7.2）。
+            if let Some(reason) = fatal {
+                return reject(
+                    "fatal_error",
+                    format!("模拟已停止推进，拒绝保存快照：{reason}"),
+                );
+            }
             if let Err(e) = cv_world::snapshot::save_snapshot(world, path) {
                 return reject("io_error", e);
             }

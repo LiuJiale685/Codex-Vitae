@@ -272,11 +272,65 @@ impl EnergyLedger {
     }
 }
 
+/// 水量账本（LEDGER-005，与 C/N/P/能量分账）。
+///
+/// 水没有「耗散」概念：蒸发是内部迁移（土壤/地表 → 大气水汽），
+/// 因此 `dissipation` 恒为 0；只有边界交换才登记外部输入/迁出。
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct WaterLedger {
+    pub initial: f64,
+    pub current: f64,
+    pub outflow: f64,
+    pub external_input: f64,
+    pub internal_generation: f64,
+}
+
+impl WaterLedger {
+    pub fn new(initial: f64) -> Self {
+        Self {
+            initial,
+            current: initial,
+            outflow: 0.0,
+            external_input: 0.0,
+            internal_generation: 0.0,
+        }
+    }
+
+    pub fn update_current(&mut self, current: f64) {
+        self.current = current;
+    }
+
+    pub fn record_external_input(&mut self, amount: f64) {
+        debug_assert!(amount >= 0.0 && amount.is_finite());
+        self.external_input += amount;
+    }
+
+    pub fn record_outflow(&mut self, amount: f64) {
+        debug_assert!(amount >= 0.0 && amount.is_finite());
+        self.outflow += amount;
+    }
+
+    pub fn settle(&self, epsilon: f64) -> AccountBalance {
+        AccountBalance::settle(
+            self.initial,
+            self.current,
+            0.0,
+            self.outflow,
+            self.external_input,
+            self.internal_generation,
+            epsilon,
+        )
+    }
+}
+
 /// 账本总成：把元素账与能量账绑在一起，并统一结算。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Ledger {
     pub elements: ElementLedger,
     pub energy: EnergyLedger,
+    /// 水量账（Stage 3，LEDGER-005）。
+    #[serde(default)]
+    pub water: WaterLedger,
     /// 任一资源池出现负值的累计次数（LEDGER-006）。
     pub negative_pool_events: u64,
 }
@@ -286,6 +340,7 @@ impl Ledger {
         Self {
             elements: ElementLedger::new(elements),
             energy: EnergyLedger::new(energy),
+            water: WaterLedger::default(),
             negative_pool_events: 0,
         }
     }
@@ -295,6 +350,7 @@ impl Ledger {
         LedgerBalance {
             elements: self.elements.settle(epsilon),
             energy: self.energy.settle(epsilon),
+            water: self.water.settle(epsilon),
             negative_pool_events: self.negative_pool_events,
         }
     }
@@ -305,24 +361,27 @@ impl Ledger {
 pub struct LedgerBalance {
     pub elements: ElementLedgerBalance,
     pub energy: AccountBalance,
+    pub water: AccountBalance,
     pub negative_pool_events: u64,
 }
 
 impl LedgerBalance {
-    /// LEDGER-001~004 与 LEDGER-006 合并判据。
+    /// LEDGER-001~006 合并判据。
     pub fn passes(&self, threshold: f64) -> bool {
         self.elements.all_within(threshold)
             && self.energy.relative_residual <= threshold
+            && self.water.relative_residual <= threshold
             && self.negative_pool_events == 0
     }
 
-    /// 四类量的相对残差（E/C/N/P），供报告原样输出。
-    pub fn relative_residuals(&self) -> [(&'static str, f64); 4] {
+    /// 五类量的相对残差（E/C/N/P/W），供报告原样输出。
+    pub fn relative_residuals(&self) -> [(&'static str, f64); 5] {
         [
             ("energy", self.energy.relative_residual),
             ("carbon", self.elements.c.relative_residual),
             ("nitrogen", self.elements.n.relative_residual),
             ("phosphorus", self.elements.p.relative_residual),
+            ("water", self.water.relative_residual),
         ]
     }
 }
@@ -391,7 +450,7 @@ mod tests {
         assert!(b.passes(1e-6));
         assert_eq!(b.negative_pool_events, 0);
         let residuals = b.relative_residuals();
-        assert_eq!(residuals.len(), 4);
+        assert_eq!(residuals.len(), 5);
         assert!(residuals.iter().all(|(_, r)| *r == 0.0));
     }
 }
