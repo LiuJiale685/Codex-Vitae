@@ -221,6 +221,52 @@ fn cmd_run(cmd: &Command) -> Result<u8, String> {
         None
     };
 
+    // Stage 5A：社会生态窗口摘要（未启用时不打印，避免伪造 0）。
+    if let Some(social) = cv_world::report::SocialReport::from_world(&world) {
+        println!();
+        println!("社会生态（窗口口径，原型默认/待校准）");
+        println!(
+            "  窗口         : {}..{}（样本 {}，覆盖率 {}）",
+            social.window.start_tick,
+            social.window.end_tick,
+            social.window.samples,
+            social.window.coverage_state
+        );
+        println!(
+            "  纽带         : 活跃 {}，本窗口形成 {}，解除 {}（死亡 {}）",
+            social.bonds.active,
+            social.bonds.formed_in_window,
+            social.bonds.dissolved_in_window,
+            social.bonds.ended_by_death_in_window
+        );
+        println!(
+            "  繁殖事件     : 累计 {}（本窗口 {}，{} 口径）",
+            social.reproduction_events.total,
+            social.reproduction_events.in_window,
+            social.reproduction_events.count_basis
+        );
+        println!(
+            "  照料         : 活跃 {}，转移能 {:.6}，耗散 {:.6}，风险成本 supported={}",
+            social.care.active,
+            social.care.energy_transferred_in_window,
+            social.care.energy_dissipated_in_window,
+            social.care.risk_supported
+        );
+        println!(
+            "  群体         : 活跃 {}，成员 {}，本窗口聚集 {}，晋升 {}",
+            social.units.active,
+            social.units.memberships_active,
+            social.units.aggregations_in_window,
+            social.units.residence_promotions_in_window
+        );
+        if !social.unsupported_traits.is_empty() {
+            println!(
+                "  不支持性状   : {}（Stage 5B）",
+                social.unsupported_traits.join(", ")
+            );
+        }
+    }
+
     if let Some(report_path) = &cmd.report {
         let report = WorldReport::from_world_with(
             &world,

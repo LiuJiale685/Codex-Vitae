@@ -42,20 +42,42 @@ fn load_stage3(cmd: &Command) -> Result<Option<Stage3Baseline>, String> {
     Ok(Some(Stage3Baseline::from_json(&text)?))
 }
 
+/// 读取 `--config`；若文件是 Stage 5A 基线（含 `social` 根段），返回完整 Stage 5A 基线。
+fn load_stage5a(cmd: &Command) -> Result<Option<cv_config::stage5a::Stage5ABaseline>, String> {
+    let Some(path) = &cmd.config_path else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("读取配置失败 {}: {e}", path.display()))?;
+    if !text.contains("\"social\"") {
+        return Ok(None);
+    }
+    Ok(Some(cv_config::stage5a::Stage5ABaseline::from_json(&text)?))
+}
+
 /// 构建世界。返回 (world, 生成耗时毫秒)。
 ///
 /// 给了 `--config` 时，世界参数全部来自基线文件（种子仍可用 `--seed` 覆盖），
 /// 并按 POP-002 播种初始种群；`--population` 显式给出时以命令行为准。
 pub fn build_world(cmd: &Command) -> Result<(World, f64), String> {
     let started = std::time::Instant::now();
-    let stage3 = load_stage3(cmd)?;
+    let stage5a = load_stage5a(cmd)?;
+    let stage3_owned = if stage5a.is_some() {
+        None
+    } else {
+        load_stage3(cmd)?
+    };
+    let stage3: Option<&Stage3Baseline> = stage5a
+        .as_ref()
+        .map(|s| &s.stage4.stage3)
+        .or(stage3_owned.as_ref());
     let baseline = if stage3.is_some() {
         None
     } else {
         load_baseline(cmd)?
     };
 
-    let mut options = if let Some(s3) = &stage3 {
+    let mut options = if let Some(s3) = stage3 {
         let b = &s3.stage2.stage1;
         let mut config = b.world.clone();
         if cmd.seed != config.seed {
@@ -126,8 +148,14 @@ pub fn build_world(cmd: &Command) -> Result<(World, f64), String> {
         }
     };
     options.probe_count = cmd.probes;
+    // Stage 5A：社会生态参数与只读附身参数（存在时覆盖）。
+    if let Some(s5) = &stage5a {
+        options = options
+            .with_possession(s5.stage4.possession)
+            .with_social(s5.social);
+    }
 
-    let run_control = if let Some(s3) = &stage3 {
+    let run_control = if let Some(s3) = stage3 {
         Some(s3.stage2.stage1.run_control.clone())
     } else {
         baseline.as_ref().map(|b| b.run_control.clone())

@@ -95,7 +95,14 @@ impl Stage4Baseline {
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
-        let stage3 = Stage3Baseline::from_json_with_extra(text, &STAGE4_ROOT_KEYS)?;
+        Self::from_json_with_extra(text, &[])
+    }
+
+    /// 解析 Stage 4 基线，并允许调用方追加根段（Stage 5A 复用）。
+    pub fn from_json_with_extra(text: &str, extra_root_keys: &[&str]) -> Result<Self, String> {
+        let mut keys: Vec<&str> = STAGE4_ROOT_KEYS.to_vec();
+        keys.extend_from_slice(extra_root_keys);
+        let stage3 = Stage3Baseline::from_json_with_extra(text, &keys)?;
 
         let root: Value =
             serde_json::from_str(text).map_err(|e| format!("配置不是合法 JSON: {e}"))?;

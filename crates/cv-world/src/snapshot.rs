@@ -49,13 +49,17 @@ pub const SNAPSHOT_MAGIC: &[u8; 8] = b"CVITSNAP";
 /// v4 → v5：Stage 4 新增独立 `possession` 段（只读附身注册表 + 决策证据缓冲，
 /// ADR-0031/0032）。模拟语义未变，因此 `SIM_VERSION` / `SCHEMA_VERSION` 不递增；
 /// v2/v3/v4 档缺失该段时恢复为空注册表。
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 5;
+///
+/// v5 → v6：Stage 5A 新增独立 `social` 段（社会关系事实表 + 窗口 + ID 分配器，
+/// ADR-0033/0034）。模拟语义变更，`SIM_VERSION` / `SCHEMA_VERSION` 同步递增；
+/// v2–v5 档缺失该段时恢复为**空社会注册表**（`enabled=false`），不补造任何关系。
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 6;
 
 /// 仍然可读的最低容器版本（v1 缺少生态状态，明确拒绝）。
 pub const SNAPSHOT_MIN_READABLE_VERSION: u32 = 2;
 
-/// 允许走迁移的旧容器版本（v2 / v3 / v4）。列表之外的旧档一律拒绝。
-pub const SNAPSHOT_MIGRATABLE_VERSIONS: [u32; 3] = [2, 3, 4];
+/// 允许走迁移的旧容器版本（v2 / v3 / v4 / v5）。列表之外的旧档一律拒绝。
+pub const SNAPSHOT_MIGRATABLE_VERSIONS: [u32; 4] = [2, 3, 4, 5];
 
 /// 快照元信息（不写回世界，用于报告与校验）。
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +121,9 @@ pub fn snapshot_to_bytes(world: &World) -> Vec<u8> {
 
     // --- Stage 4 只读附身（v5 新增）---
     write_possession_state(&mut w, world);
+
+    // --- Stage 5A 社会生态（v6 新增）---
+    write_social_state(&mut w, world);
 
     let payload = w.into_vec();
 
@@ -264,6 +271,13 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
         None
     };
 
+    // v6 新增：社会生态段。v2–v5 档没有该段，按空注册表恢复。
+    let social = if format_version >= 6 {
+        Some(read_social_state(&mut p)?)
+    } else {
+        None
+    };
+
     if p.remaining() != 0 {
         return Err(format!("快照 payload 末尾有 {} 字节未消费", p.remaining()));
     }
@@ -279,6 +293,13 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
     if let Some(possession) = possession {
         world.restore_possession(possession)?;
     }
+    if let Some(social) = social {
+        world.restore_social(social)?;
+    } else {
+        world.restore_social(crate::social::SocialState::default())?;
+    }
+    // Stage 5A 新增 `Social` 子流：旧档注册表只有 6 条，按缺失项补派生。
+    world.repair_rng_streams();
     world.rebuild_caches()?;
     // 旧档迁移完成后，世界以当前版本运行：再次保存时写出当前 header，
     // 否则会出现「v4 容器 + 旧 sim_version」这种自相矛盾的存档。
@@ -826,6 +847,31 @@ fn read_possession_state(
     }
     let json = r.str().map_err(stringify_err)?;
     serde_json::from_str(&json).map_err(|e| format!("附身状态解析失败: {e}"))
+}
+
+// ----- Stage 5A 社会生态段（v6）-----
+
+fn write_social_state(w: &mut BinaryWriter, world: &World) {
+    w.u32(crate::social::SOCIAL_SCHEMA_VERSION);
+    let json = serde_json::to_string(world.social()).expect("社会状态必须可序列化");
+    w.str(&json);
+}
+
+fn read_social_state(
+    r: &mut BinaryReader<'_>,
+) -> Result<crate::social::SocialState, String> {
+    let version = r.u32().map_err(stringify_err)?;
+    if version != crate::social::SOCIAL_SCHEMA_VERSION {
+        return Err(format!(
+            "不支持的社会 schema 版本 {version}，本构建支持 {}",
+            crate::social::SOCIAL_SCHEMA_VERSION
+        ));
+    }
+    let json = r.str().map_err(stringify_err)?;
+    let social: crate::social::SocialState =
+        serde_json::from_str(&json).map_err(|e| format!("社会状态解析失败: {e}"))?;
+    social.params.validate()?;
+    Ok(social)
 }
 
 // ----- Genome -----

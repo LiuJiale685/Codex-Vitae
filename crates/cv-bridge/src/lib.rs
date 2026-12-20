@@ -17,6 +17,7 @@ pub mod individual;
 pub mod layers;
 pub mod pedigree;
 pub mod possession;
+pub mod social;
 pub mod stage;
 pub mod stats;
 pub mod status;
@@ -40,6 +41,10 @@ pub use layers::{
     decode_layer, encode_layer, LayerGrid, LayerId, LayerPayload, LayerStatus, UI_LAYER_COUNT,
 };
 pub use pedigree::{PedigreeNode, PedigreeSection, PedigreeView};
+pub use social::{
+    social_view, social_window, BondDto, CareDto, MembershipDto, ReproductionEventDto,
+    SocialTraitDto, SocialView, SocialWindowDto,
+};
 pub use stage::StageInfo;
 pub use stats::{EcologyStats, ResourceTotals, RuntimeMetrics, TrendPoint};
 pub use status::{env_cell, EnvCellInfo, WorldStatus};

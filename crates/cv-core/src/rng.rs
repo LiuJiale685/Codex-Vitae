@@ -27,10 +27,12 @@ pub enum RngStreamId {
     Disaster,
     /// 实验干预（玩家手动投放、参数改动）。
     Experiment,
+    /// 社会过程（Stage 5A：社会性状突变、非亲代照料抽样）。
+    Social,
 }
 
 impl RngStreamId {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
 
     pub fn index(self) -> usize {
         match self {
@@ -40,6 +42,7 @@ impl RngStreamId {
             RngStreamId::Reproduction => 3,
             RngStreamId::Disaster => 4,
             RngStreamId::Experiment => 5,
+            RngStreamId::Social => 6,
         }
     }
 
@@ -51,6 +54,7 @@ impl RngStreamId {
             RngStreamId::Reproduction => "reproduction",
             RngStreamId::Disaster => "disaster",
             RngStreamId::Experiment => "experiment",
+            RngStreamId::Social => "social",
         }
     }
 
@@ -61,6 +65,7 @@ impl RngStreamId {
         RngStreamId::Reproduction,
         RngStreamId::Disaster,
         RngStreamId::Experiment,
+        RngStreamId::Social,
     ];
 }
 
@@ -244,6 +249,23 @@ impl RngRegistry {
 
     pub fn streams(&self) -> &[RngStream] {
         &self.streams
+    }
+
+    /// 追加缺失子流（仅旧档迁移使用）。
+    ///
+    /// Stage 5A 新增 `Social` 子流后，v2–v5 快照里的注册表只有 6 条；
+    /// 缺失项按 `(seed, id, branch_namespace)` 派生补齐，已存在的流状态不变。
+    /// 只允许在末尾追加，且顺序必须与 `RngStreamId::ALL` 一致。
+    pub fn append_streams(
+        &mut self,
+        world_seed: u64,
+        branch_namespace: u64,
+        missing: &[RngStreamId],
+    ) {
+        for id in missing {
+            self.streams
+                .push(RngStream::derive(world_seed, *id, branch_namespace));
+        }
     }
 
     pub fn total_draws(&self) -> u64 {

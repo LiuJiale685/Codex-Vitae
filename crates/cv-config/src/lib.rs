@@ -37,6 +37,7 @@ use serde_json::Value;
 pub mod stage2;
 pub mod stage3;
 pub mod stage4;
+pub mod stage5a;
 
 /// 从基线配置装配出的完整构建参数。
 #[derive(Debug, Clone, PartialEq)]
@@ -726,7 +727,7 @@ mod tests {
     #[test]
     fn rejects_stale_version_declaration() {
         let broken = BASELINE.replace(
-            "\"sim_version\": \"0.3.0-stage3\"",
+            &format!("\"sim_version\": \"{SIM_VERSION}\""),
             "\"sim_version\": \"0.1.0-stage0\"",
         );
         let err = Stage1Baseline::from_json(&broken).unwrap_err();

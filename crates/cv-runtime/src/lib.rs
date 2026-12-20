@@ -44,6 +44,7 @@ use cv_bridge::{
 use cv_config::stage2::Stage2Baseline;
 use cv_config::stage3::Stage3Baseline;
 use cv_config::stage4::Stage4Baseline;
+use cv_config::stage5a::Stage5ABaseline;
 use cv_core::WorldConfig;
 use cv_world::env::DynamicsParams;
 use cv_world::possession::PossessionParams;
@@ -109,13 +110,18 @@ impl RuntimeConfig {
         Self::from_stage3_baseline(&baseline.stage3)
     }
 
+    /// 由 Stage 5A 基线生成运行时配置（社会生态不改变 UI 运行参数）。
+    pub fn from_stage5a_baseline(baseline: &Stage5ABaseline) -> Self {
+        Self::from_stage4_baseline(&baseline.stage4)
+    }
+
     /// 由基线构建世界（种子/种群可用命令行覆盖）。
     pub fn build_world(
         baseline: &Stage2Baseline,
         seed: Option<u64>,
         population: Option<u32>,
     ) -> Result<World, String> {
-        Self::build_world_inner(baseline, seed, population, None, None)
+        Self::build_world_inner(baseline, seed, population, None, None, None)
     }
 
     /// 由 Stage 3 基线构建世界：开启动态环境并下发 diel/season/weather/water 参数。
@@ -124,7 +130,7 @@ impl RuntimeConfig {
         seed: Option<u64>,
         population: Option<u32>,
     ) -> Result<World, String> {
-        Self::build_world_inner(&baseline.stage2, seed, population, Some(baseline), None)
+        Self::build_world_inner(&baseline.stage2, seed, population, Some(baseline), None, None)
     }
 
     /// 由 Stage 4 基线构建世界：Stage 3 全量参数 + 只读附身参数。
@@ -139,6 +145,23 @@ impl RuntimeConfig {
             population,
             Some(&baseline.stage3),
             Some(baseline.possession),
+            None,
+        )
+    }
+
+    /// 由 Stage 5A 基线构建世界：Stage 4 全量参数 + 社会生态参数。
+    pub fn build_world_stage5a(
+        baseline: &Stage5ABaseline,
+        seed: Option<u64>,
+        population: Option<u32>,
+    ) -> Result<World, String> {
+        Self::build_world_inner(
+            &baseline.stage4.stage3.stage2,
+            seed,
+            population,
+            Some(&baseline.stage4.stage3),
+            Some(baseline.stage4.possession),
+            Some(baseline.social),
         )
     }
 
@@ -148,6 +171,7 @@ impl RuntimeConfig {
         population: Option<u32>,
         stage3: Option<&Stage3Baseline>,
         possession: Option<PossessionParams>,
+        social: Option<cv_world::social::SocialParams>,
     ) -> Result<World, String> {
         let mut options = baseline.stage1.world_options();
         if let Some(seed) = seed {
@@ -175,6 +199,9 @@ impl RuntimeConfig {
         }
         if let Some(possession) = possession {
             options.possession = possession;
+        }
+        if let Some(social) = social {
+            options.social = social;
         }
         let mut world = World::build(options)?;
         if let Some(control) = Some(baseline.stage1.run_control.clone()) {
@@ -248,6 +275,10 @@ pub enum Query {
         id: Option<String>,
         limit: Option<usize>,
     },
+    /// Stage 5A 只读社会关系视图（当前/历史伴侣、照料、成员、繁殖事件）。
+    Social { id: String, limit: Option<usize> },
+    /// Stage 5A 世界级社会窗口统计。
+    SocialWindow,
     /// 诊断快照（只读）：世界哈希与 Tick，用于只读性/降速语义证据。
     Diagnostics,
 }
@@ -262,6 +293,8 @@ pub enum QueryResponse {
     Layer(Vec<u8>),
     LayerCatalogue(Vec<LayerInfo>),
     Possession(PossessionView),
+    Social(Option<cv_bridge::SocialView>),
+    SocialWindow(cv_bridge::SocialWindowDto),
     Json(serde_json::Value),
     Error { message: String },
 }
@@ -1004,6 +1037,14 @@ fn handle_query(
             };
             QueryResponse::Possession(cv_bridge::possession_view(world, parsed, limit.unwrap_or(64)))
         }
+        Query::Social { id, limit } => {
+            let parsed = match cv_bridge::parse_id(&id) {
+                Ok(id) => id,
+                Err(e) => return QueryResponse::Error { message: e },
+            };
+            QueryResponse::Social(cv_bridge::social_view(world, parsed, limit.unwrap_or(64)))
+        }
+        Query::SocialWindow => QueryResponse::SocialWindow(cv_bridge::social_window(world)),
         Query::Diagnostics => QueryResponse::Json(serde_json::json!({
             "tick": world.tick(),
             "full_state_hash": world.full_state_hash(),

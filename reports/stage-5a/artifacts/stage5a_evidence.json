@@ -1,0 +1,140 @@
+{
+  "sim_version": "0.4.0-stage5a",
+  "note": "模板默认、待校准；debug 构建实测",
+  "soc01_semantic_separation": {
+    "parent_child_edges": 2710,
+    "expected_edges_from_birth_records": 2710,
+    "no_pseudo_parent_edges": true,
+    "reproduction_events": 1355,
+    "events_without_bond": 1355,
+    "events_with_bond_reference_only": 0,
+    "count_basis": "reproduction_events=per_batch; births=per_child; funnel=per_attempt"
+  },
+  "soc03_05_relations": {
+    "bonds_total": 283,
+    "bonds_by_state": {
+      "bonded": 173,
+      "dissolved": 110
+    },
+    "bonds_by_type": {
+      "seasonal": 270,
+      "short_term": 13
+    },
+    "bond_end_reasons": {
+      "partner_death": 110
+    },
+    "units": 88,
+    "unit_types": {
+      "kin_group": 2,
+      "non_kin_aggregation": 86
+    },
+    "memberships_total": 176,
+    "memberships_active": 172,
+    "aggregations_retained": 32,
+    "dangling_memberships": 0,
+    "active_bonds_with_dead_member": 0,
+    "active_cares_with_dead_member": 0
+  },
+  "soc04_care_costs": {
+    "care_relations": 1255,
+    "care_types": {
+      "parental_feeding": 1255
+    },
+    "care_ticks": 16560,
+    "energy_transferred_total": 8.20843760030687,
+    "energy_dissipated_total": 2.0668380212512485,
+    "time_ticks_total": 496800,
+    "food_opportunity_lost_ticks_total": 496800,
+    "risk_supported": false,
+    "ledger": {
+      "violations": 0,
+      "balance": {
+        "energy_residual": 8.207280188798904e-9,
+        "c_residual": 1.1920928955078125e-7,
+        "n_residual": 0.0,
+        "p_residual": 3.637978807091713e-12,
+        "water_residual": 0.0,
+        "passes": true
+      }
+    }
+  },
+  "soc06_window": {
+    "window_start": 960,
+    "window_end": 1200,
+    "samples": 1402,
+    "individuals_sampled": 1402,
+    "live_count": 228,
+    "coverage_state": "complete",
+    "candidates_evaluated": 12,
+    "bonds_formed": 0,
+    "bonds_dissolved": 12,
+    "bonds_ended_by_death": 12,
+    "care_energy_transferred": 1.032178453853711,
+    "care_energy_dissipated": 0.25804461346342783,
+    "reproduction_events": 182,
+    "units_created": 0,
+    "memberships_joined": 0,
+    "count_basis": "per_window"
+  },
+  "test014_strategy_matrix": {
+    "exclusive": {
+      "bonds": 125,
+      "types": {
+        "long_term": 125
+      },
+      "max_active_bonds_per_individual": 1,
+      "mean_duration_ticks": 358.768,
+      "worth_ranking": false
+    },
+    "seasonal": {
+      "bonds": 206,
+      "types": {
+        "seasonal": 206
+      },
+      "max_active_bonds_per_individual": 2,
+      "mean_duration_ticks": 427.81553398058253,
+      "worth_ranking": false
+    },
+    "network": {
+      "bonds": 290,
+      "types": {
+        "short_term": 290
+      },
+      "max_active_bonds_per_individual": 3,
+      "mean_duration_ticks": 447.6655172413793,
+      "worth_ranking": false
+    }
+  },
+  "determinism": {
+    "hash_equal": true,
+    "social_state_equal": true,
+    "event_sequence_equal": true
+  },
+  "snapshot_resume": {
+    "format_version": 6,
+    "migrated_from": null,
+    "hash_at_snapshot": "a65995f2a1cd8704",
+    "hash_equal_after_resume": true,
+    "social_state_equal_after_resume": true
+  },
+  "performance_debug": {
+    "social_off": {
+      "p50_ms": 8.652,
+      "p95_ms": 12.902099999999999,
+      "total_ms": 3608.6616999999997,
+      "ticks": 400,
+      "social_window_candidates": 0,
+      "social_window_samples": 0,
+      "note": "debug 构建；候选数受交错采样约束，不是全量扫描"
+    },
+    "social_on": {
+      "p50_ms": 16.3246,
+      "p95_ms": 35.1377,
+      "total_ms": 7858.8511,
+      "ticks": 400,
+      "social_window_candidates": 460,
+      "social_window_samples": 1881,
+      "note": "debug 构建；候选数受交错采样约束，不是全量扫描"
+    }
+  }
+}

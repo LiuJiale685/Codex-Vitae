@@ -54,6 +54,12 @@ pub enum EventKind {
     RegionRecovery,
     /// 家族灭绝（Stage 3，仅在 `confirmed_extinct` 时播报）。
     FamilyExtinction,
+    /// 一次实际繁殖（Stage 5A）：只记录成功产出，失败仍留在 R1 漏斗。
+    Reproduction,
+    /// 社会关系状态变化（Stage 5A）：纽带/照料/群体/成员的建立或解除。
+    ///
+    /// 只是播报；关系历史的事实源是 `social` 事实表（环形事件日志可被淘汰）。
+    SocialTransition,
 }
 
 impl EventKind {
@@ -68,10 +74,12 @@ impl EventKind {
             EventKind::PopulationCrash => "population_crash",
             EventKind::RegionRecovery => "region_recovery",
             EventKind::FamilyExtinction => "family_extinction",
+            EventKind::Reproduction => "reproduction",
+            EventKind::SocialTransition => "social_transition",
         }
     }
 
-    pub fn all() -> [EventKind; 9] {
+    pub fn all() -> [EventKind; 11] {
         [
             EventKind::Birth,
             EventKind::Death,
@@ -82,6 +90,8 @@ impl EventKind {
             EventKind::PopulationCrash,
             EventKind::RegionRecovery,
             EventKind::FamilyExtinction,
+            EventKind::Reproduction,
+            EventKind::SocialTransition,
         ]
     }
 }

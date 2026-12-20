@@ -138,6 +138,11 @@ pub struct World {
     /// 与 `identity` 同型：纯观察元数据，**不进入** `full_state_hash`，
     /// 由快照的独立 `possession` 段持久化（ADR-0031/0032）。
     possession: crate::possession::PossessionState,
+    /// 社会生态状态（Stage 5A）：关系事实表 + 窗口 + ID 分配器。
+    ///
+    /// 与 `identity`/`possession` 相反：社会关系是**模拟状态**，必须进入
+    /// `full_state_hash`、快照 v6 与分支（ADR-0033/0034）。
+    social: crate::social::SocialState,
     /// 事件日志（有界，累计计数单独维护）。
     events: EventLog,
     /// 每个 Tick 结算的账本快照，用于实时监测与验收。
@@ -204,6 +209,8 @@ pub struct WorldBuildOptions {
     pub naming_rule: NamingRule,
     /// 只读附身参数（Stage 4）。
     pub possession: crate::possession::PossessionParams,
+    /// 社会生态参数（Stage 5A；默认关闭，保持 Stage 0–4 语义）。
+    pub social: crate::social::SocialParams,
 }
 
 impl WorldBuildOptions {
@@ -233,6 +240,7 @@ impl WorldBuildOptions {
             max_population: 0,
             naming_rule: NamingRule::default(),
             possession: crate::possession::PossessionParams::default(),
+            social: crate::social::SocialParams::default(),
         }
     }
 
@@ -368,6 +376,12 @@ impl WorldBuildOptions {
         self.possession = possession;
         self
     }
+
+    /// 覆盖社会生态参数（Stage 5A）。
+    pub fn with_social(mut self, social: crate::social::SocialParams) -> Self {
+        self.social = social;
+        self
+    }
 }
 
 const MAX_RECENT_TICKS: usize = 256;
@@ -420,6 +434,7 @@ impl World {
         }
         options.initial_pools.validate()?;
         options.naming_rule.validate()?;
+        options.social.validate()?;
         if !options.atmosphere_c.is_finite() || options.atmosphere_c < 0.0 {
             return Err(format!(
                 "初始大气碳库必须为非负有限值，当前 {}",
@@ -545,6 +560,7 @@ impl World {
             archive: Archive::new(),
             identity: IdentityRegistry::new(options.naming_rule),
             possession: crate::possession::PossessionState::new(&options.possession),
+            social: crate::social::SocialState::new(&options.social),
             events: EventLog::default(),
             last_balance: None,
             ledger_violations: Vec::new(),
@@ -639,6 +655,7 @@ impl World {
             archive: Archive::new(),
             identity: IdentityRegistry::default(),
             possession: crate::possession::PossessionState::default(),
+            social: crate::social::SocialState::default(),
             events: EventLog::default(),
             last_balance: None,
             ledger_violations: Vec::new(),
@@ -886,6 +903,16 @@ impl World {
             evidence_capacity: self.possession.capacity,
             max_observed: self.possession.max_observed,
         }
+    }
+
+    /// 社会生态状态（只读）。
+    pub fn social(&self) -> &crate::social::SocialState {
+        &self.social
+    }
+
+    /// 社会生态参数（只读）。
+    pub fn social_params(&self) -> crate::social::SocialParams {
+        self.social.params
     }
 
     /// 设置只读附身对象（`None` 表示解除）。
@@ -1146,6 +1173,20 @@ impl World {
                         .record_founder(id, self.tick, x, y, OriginType::Founder)
                         .map_err(|e| format!("初始个体档案写入失败: {e}"))?;
                     self.organisms.insert(organism);
+                    // Stage 5A：种子个体按（种子、基因组指纹、ID）派生社会性状，
+                    // 不消耗 RNG，避免扰动 Stage 1–4 的随机序列。
+                    if self.social.params.enabled {
+                        let ranges = self.social.params.traits;
+                        if let Some(o) = self.organisms.get_mut(id) {
+                            let genome_hash = reproduction::genome_hash(&o.genome);
+                            o.social = crate::social::SocialTraitProfile::founder(
+                                self.config.seed,
+                                genome_hash,
+                                id,
+                                &ranges,
+                            );
+                        }
+                    }
                     seq += 1;
                     placed = true;
                     break;
@@ -1345,6 +1386,51 @@ impl World {
             &self.dynamics.weather,
         );
         1
+    }
+
+    /// 给本 Tick 出生的后代写入社会性状（Stage 5A）。
+    ///
+    /// 策略（ADR-0033）：
+    /// - 有亲代：双亲均值 + `Social` 子流上的正态扰动（`trait_mutation_sigma`）；
+    /// - 亲代缺失（外部投放、亲代已消失）：按（种子、基因组指纹、ID）派生，
+    ///   不消耗 RNG。
+    /// 抽取顺序由出生列表顺序（种群 id 升序）决定，因此可复现。
+    fn assign_birth_traits(&mut self, births: &[reproduction::BirthRecord]) {
+        if !self.social.params.enabled || births.is_empty() {
+            return;
+        }
+        let params = self.social.params;
+        for b in births {
+            let genome_hash = match self.organisms.get(b.child_id) {
+                Some(child) => reproduction::genome_hash(&child.genome),
+                None => continue,
+            };
+            let parent_a = self.organisms.get(b.parent_a).map(|o| o.social);
+            let parent_b = b
+                .parent_b
+                .and_then(|id| self.organisms.get(id).map(|o| o.social));
+            let profile = match parent_a {
+                Some(pa) => {
+                    let rng = self.rng.stream_mut(RngStreamId::Social);
+                    crate::social::SocialTraitProfile::inherit(
+                        &pa,
+                        parent_b.as_ref(),
+                        rng,
+                        params.trait_mutation_sigma,
+                        &params.traits,
+                    )
+                }
+                None => crate::social::SocialTraitProfile::founder(
+                    self.config.seed,
+                    genome_hash,
+                    b.child_id,
+                    &params.traits,
+                ),
+            };
+            if let Some(o) = self.organisms.get_mut(b.child_id) {
+                o.social = profile;
+            }
+        }
     }
 
     /// 写入出生档案、事件与最近出生缓存（即时出生与孵化共用）。
@@ -1554,7 +1640,9 @@ impl World {
             changes += produced;
         }
 
+        self.assign_birth_traits(&births);
         self.record_birth_records(&births, births.len() as u64);
+        self.record_social_reproduction(&births, crate::social::ReproductionSource::BroodHatch);
         changes
     }
 
@@ -1734,6 +1822,10 @@ impl World {
         )
         .processed as u32;
 
+        // Stage 5A：社会阶段（繁殖前）——照料成本、纽带维持/形成、聚集采样。
+        // 放在繁殖之前，让照料成本影响本 Tick 的死亡判定与后代状态。
+        self.advance_social_pre_birth();
+
         // 繁殖：在死亡阶段之前，让新个体本 Tick 尚不参与摄食/繁殖判定。
         let time = self.config.time_profile.clone();
         // 容量上限必须把育幼池中的待出生后代计入，否则卵/妊娠会突破 POP-001。
@@ -1808,7 +1900,10 @@ impl World {
         }
 
         changes += repro_stats.offspring_count as u32;
+        // 社会性状继承必须在出生档案提交之前写入（同一 Tick 的确定性顺序）。
+        self.assign_birth_traits(&births);
         self.record_birth_records(&births, repro_stats.offspring_count);
+        self.record_social_reproduction(&births, crate::social::ReproductionSource::Immediate);
         // 漏斗窗口：到窗口末提交，进行中的窗口可查询。
         if self.tick >= self.funnel_window.window_end_tick {
             let mut finished = std::mem::replace(
@@ -1834,7 +1929,9 @@ impl World {
             &self.ecology,
             self.tick,
         );
+        let mut deaths: Vec<OrganismId> = Vec::new();
         for e in &events {
+            deaths.push(e.organism_id);
             let cause = match e.cause {
                 mortality::DeathCause::Starvation => DeathCauseCategory::Starvation,
                 mortality::DeathCause::OldAge => DeathCauseCategory::OldAge,
@@ -1876,9 +1973,93 @@ impl World {
             }
         }
         changes += mortality_stats.died as u32;
+        // Stage 5A：死亡终止社会关系（必须写终止原因并保留历史），然后提交窗口。
+        self.advance_social_post_birth(&deaths);
         // 附身对象死亡后保留历史只读并标记死亡，避免注册表悬空引用。
         self.possession.prune_dead(&self.organisms, self.tick);
         changes
+    }
+
+    /// 社会阶段（繁殖前）：照料结算 → 纽带维持 → 纽带形成 → 照料形成 → 聚集采样。
+    ///
+    /// 全部为 `params.enabled=false` 时的纯 no-op，因此 Stage 0–4 行为不变。
+    fn advance_social_pre_birth(&mut self) {
+        if !self.social.params.enabled {
+            return;
+        }
+        let params = self.social.params;
+        let ticks_per_day = self.config.time_profile.ticks_per_sim_day.max(1);
+        let reserve_cap_fraction = self.ecology.reserve.max_fraction_of_maintenance;
+        let mut stats = crate::social::phase::SocialTickStats::default();
+        {
+            let mut phase = crate::social::phase::SocialPhase {
+                params: &params,
+                state: &mut self.social,
+                population: &mut self.organisms,
+                spatial: &self.spatial,
+                environment: &self.environment,
+                archive: &self.archive,
+                events: &mut self.events,
+                ledger: &mut self.ledger,
+                tick: self.tick,
+                ticks_per_day,
+                reserve_cap_fraction,
+            };
+            phase.maintain_bonds(&mut stats);
+            phase.settle_care(&mut stats);
+            phase.form_bonds(&mut stats);
+            phase.form_care(&mut stats);
+            phase.sample_aggregations(&mut stats);
+        }
+        // 统计只用于报告；不改变 Tick 的 entity_changes 语义。
+        let _ = stats;
+    }
+
+    /// 社会阶段（死亡后）：死亡终止 + 窗口提交（共居晋升、成员离群、单元解散）。
+    fn advance_social_post_birth(&mut self, deaths: &[OrganismId]) {
+        if !self.social.params.enabled {
+            return;
+        }
+        let params = self.social.params;
+        let ticks_per_day = self.config.time_profile.ticks_per_sim_day.max(1);
+        let reserve_cap_fraction = self.ecology.reserve.max_fraction_of_maintenance;
+        let mut stats = crate::social::phase::SocialTickStats::default();
+        {
+            let mut phase = crate::social::phase::SocialPhase {
+                params: &params,
+                state: &mut self.social,
+                population: &mut self.organisms,
+                spatial: &self.spatial,
+                environment: &self.environment,
+                archive: &self.archive,
+                events: &mut self.events,
+                ledger: &mut self.ledger,
+                tick: self.tick,
+                ticks_per_day,
+                reserve_cap_fraction,
+            };
+            phase.terminate_deaths(deaths, &mut stats);
+            phase.close_window(&mut stats);
+        }
+        let _ = stats;
+    }
+
+    /// 把本批出生登记为 `ReproductionEvent`（每繁殖批一条，不重复计数）。
+    fn record_social_reproduction(
+        &mut self,
+        births: &[reproduction::BirthRecord],
+        source: crate::social::ReproductionSource,
+    ) {
+        if !self.social.params.enabled || births.is_empty() {
+            return;
+        }
+        crate::social::phase::record_reproduction_events(
+            &mut self.social,
+            births,
+            source,
+            self.tick,
+            &mut self.events,
+        );
     }
 
     /// 生态阶段：结算物质/能量账本并检查负池。
@@ -2037,6 +2218,8 @@ impl World {
         h.write_f64(self.total_energy());
         h.write_u64(self.archive.state_hash());
         h.write_u64(self.events.state_hash());
+        // Stage 5A：社会关系是模拟状态，必须进入状态哈希（与 identity/possession 相反）。
+        h.write_u64(self.social.state_hash());
         // 注意：`identity` 与 `possession` 是玩家视角的只读元数据，
         // 明确不进入状态哈希——否则「附身前/后同 Tick」哈希会不同，
         // TEST-POSS-01 的只读性证明将失效（Stage 4）。
@@ -2323,6 +2506,40 @@ impl World {
         self.possession = possession;
         self.possession.prune_dead(&self.organisms, self.tick);
         Ok(())
+    }
+
+    /// 恢复社会生态段（仅快照恢复使用）。
+    ///
+    /// 旧档（v2–v5）缺失该段时得到**空社会注册表**（`enabled=false`），
+    /// 不补造任何关系；派生索引在恢复后重建。
+    pub(crate) fn restore_social(
+        &mut self,
+        mut social: crate::social::SocialState,
+    ) -> Result<(), String> {
+        social.params.validate()?;
+        social.repair();
+        social.rebuild_indexes();
+        self.social = social;
+        Ok(())
+    }
+
+    /// 补派生缺失的 RNG 子流（仅快照恢复使用）。
+    ///
+    /// Stage 5A 新增 `RngStreamId::Social`，旧档 RNG 注册表只有 6 条流；
+    /// 按索引取流会越界。这里按 `(seed, id, 分支命名空间)` 派生缺失项，
+    /// 已存在子流的状态不受影响。
+    pub(crate) fn repair_rng_streams(&mut self) {
+        if self.rng.streams().len() >= cv_core::RngStreamId::COUNT {
+            return;
+        }
+        let seed = self.config.seed;
+        let branch = self.allocator.branch_namespace() as u64;
+        let missing: Vec<cv_core::RngStreamId> = cv_core::RngStreamId::ALL
+            .iter()
+            .copied()
+            .skip(self.rng.streams().len())
+            .collect();
+        self.rng.append_streams(seed, branch, &missing);
     }
 
     /// 覆盖 Stage 1 生态运行态（仅快照恢复使用）。

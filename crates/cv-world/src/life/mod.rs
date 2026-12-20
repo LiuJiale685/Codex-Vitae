@@ -414,6 +414,9 @@ pub struct Organism {
     /// 效用行为状态（Stage 3）；未启用行为时保持默认。
     #[serde(default)]
     pub behavior: crate::behavior::BehaviorState,
+    /// 版本化社会性状（Stage 5A）；旧快照缺失时为全 0 占位（社会默认关闭）。
+    #[serde(default)]
+    pub social: crate::social::SocialTraitProfile,
 }
 
 impl Organism {
@@ -460,6 +463,7 @@ impl Organism {
             last_reproduction_tick: None,
             death_tick: None,
             behavior: crate::behavior::BehaviorState::default(),
+            social: crate::social::SocialTraitProfile::default(),
         };
         o.sync_derived(stoich, &AllometryCoefficients::default());
         o
@@ -538,6 +542,7 @@ impl Organism {
         h.write_u64(self.last_reproduction_tick.unwrap_or(u64::MAX));
         h.write_u64(self.death_tick.unwrap_or(u64::MAX));
         self.behavior.state_hash(h);
+        self.social.state_hash(h);
         write_genome_hash(h, &self.genome);
     }
 }

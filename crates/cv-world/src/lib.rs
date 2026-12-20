@@ -19,6 +19,7 @@ pub mod report;
 pub mod reproduction;
 pub mod scheduler;
 pub mod snapshot;
+pub mod social;
 pub mod spatial;
 pub mod water;
 pub mod weather;

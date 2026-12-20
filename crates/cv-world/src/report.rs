@@ -6,6 +6,8 @@
 //! - 待校准参数显式标注 `pending_calibration`。
 //! - 报告内容完全由世界状态派生，不含随机占位或硬编码数字。
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use cv_core::version::GENOME_VERSION;
@@ -130,6 +132,8 @@ pub struct WorldReport {
     /// Stage 1 生态报告（个体、功能群、资源池、账本残差、档案、事件）。
     /// `None` 表示本次运行未播种（Stage 0 语义）。
     pub ecology: Option<EcologyReport>,
+    /// Stage 5A：社会生态窗口统计（未启用时为 `None`，不伪造 0）。
+    pub social: Option<SocialReport>,
 
     /// 本阶段能力的真实状态。
     pub capabilities: Vec<CapabilityStatus>,
@@ -503,6 +507,7 @@ impl WorldReport {
             timing,
             determinism,
             ecology: None,
+            social: SocialReport::from_world(world),
             capabilities: capability_status(),
             open_issues: open_issues(),
         }
@@ -520,6 +525,155 @@ impl WorldReport {
 
     pub fn all_geo_checks_passed(&self) -> bool {
         self.geography_checks.iter().all(|c| c.passed)
+    }
+}
+
+/// Stage 5A 社会生态报告（窗口口径；禁止只给单点数字）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SocialReport {
+    pub enabled: bool,
+    pub pending_calibration: bool,
+    pub unsupported_traits: Vec<String>,
+    pub resource_effect: String,
+    pub window: SocialWindowReport,
+    pub bonds: SocialBondReport,
+    pub reproduction_events: SocialReproductionReport,
+    pub care: SocialCareReport,
+    pub units: SocialUnitReport,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SocialWindowReport {
+    pub start_tick: u64,
+    pub end_tick: u64,
+    pub samples: u64,
+    pub individuals_sampled: u64,
+    pub live_count: u64,
+    pub coverage_state: String,
+    pub candidates_evaluated: u64,
+    pub count_basis: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SocialBondReport {
+    pub active: u64,
+    pub by_type: BTreeMap<String, u64>,
+    pub by_state: BTreeMap<String, u64>,
+    pub formed_in_window: u64,
+    pub dissolved_in_window: u64,
+    pub ended_by_death_in_window: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SocialReproductionReport {
+    pub total: u64,
+    pub in_window: u64,
+    pub offspring_in_window: u64,
+    /// 计数口径：每繁殖批一条（不是子代数、也不是漏斗尝试数）。
+    pub count_basis: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SocialCareReport {
+    pub active: u64,
+    pub started_in_window: u64,
+    pub ended_in_window: u64,
+    pub energy_transferred_in_window: f64,
+    pub energy_dissipated_in_window: f64,
+    pub time_ticks_in_window: u64,
+    pub food_opportunity_lost_in_window: u64,
+    pub risk_ticks: u64,
+    pub risk_supported: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SocialUnitReport {
+    pub active: u64,
+    pub by_type: BTreeMap<String, u64>,
+    pub created_in_window: u64,
+    pub dissolved_in_window: u64,
+    pub memberships_active: u64,
+    pub joins_in_window: u64,
+    pub leaves_in_window: u64,
+    pub aggregations_in_window: u64,
+    pub residence_promotions_in_window: u64,
+}
+
+impl SocialReport {
+    /// 未启用社会生态时返回 `None`（不伪造 0）。
+    pub fn from_world(world: &World) -> Option<Self> {
+        let social = world.social();
+        if !social.params.enabled {
+            return None;
+        }
+        let window = social.last_window.as_ref().unwrap_or(&social.window);
+        let mut by_type: BTreeMap<String, u64> = BTreeMap::new();
+        let mut by_state: BTreeMap<String, u64> = BTreeMap::new();
+        for bond in social.bonds.values() {
+            *by_type.entry(bond.bond_type.as_str().to_string()).or_insert(0) += 1;
+            *by_state.entry(bond.state.as_str().to_string()).or_insert(0) += 1;
+        }
+        let mut unit_types: BTreeMap<String, u64> = BTreeMap::new();
+        for unit in social.units.values() {
+            *unit_types
+                .entry(unit.unit_type.as_str().to_string())
+                .or_insert(0) += 1;
+        }
+        Some(Self {
+            enabled: true,
+            pending_calibration: true,
+            unsupported_traits: crate::social::UNSUPPORTED_TRAITS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            resource_effect: "none_except_care".to_string(),
+            window: SocialWindowReport {
+                start_tick: window.start_tick,
+                end_tick: window.end_tick,
+                samples: window.samples,
+                individuals_sampled: window.individuals_sampled,
+                live_count: window.live_count,
+                coverage_state: window.coverage.as_str().to_string(),
+                candidates_evaluated: window.candidates_evaluated,
+                count_basis: "per_window".to_string(),
+            },
+            bonds: SocialBondReport {
+                active: social.active_bond_count(),
+                by_type,
+                by_state,
+                formed_in_window: window.bonds_formed,
+                dissolved_in_window: window.bonds_dissolved,
+                ended_by_death_in_window: window.bonds_ended_by_death,
+            },
+            reproduction_events: SocialReproductionReport {
+                total: social.repro_events.len() as u64,
+                in_window: window.reproduction_events,
+                offspring_in_window: window.offspring_recorded,
+                count_basis: "per_batch".to_string(),
+            },
+            care: SocialCareReport {
+                active: social.active_care_count(),
+                started_in_window: window.care_started,
+                ended_in_window: window.care_ended,
+                energy_transferred_in_window: window.care_energy_transferred,
+                energy_dissipated_in_window: window.care_energy_dissipated,
+                time_ticks_in_window: window.care_time_ticks,
+                food_opportunity_lost_in_window: window.care_food_opportunity_lost_ticks,
+                risk_ticks: 0,
+                risk_supported: false,
+            },
+            units: SocialUnitReport {
+                active: social.active_unit_count(),
+                by_type: unit_types,
+                created_in_window: window.units_created,
+                dissolved_in_window: window.units_dissolved,
+                memberships_active: social.active_membership_count(),
+                joins_in_window: window.memberships_joined,
+                leaves_in_window: window.memberships_left,
+                aggregations_in_window: window.aggregations_observed,
+                residence_promotions_in_window: window.residence_promotions,
+            },
+        })
     }
 }
 

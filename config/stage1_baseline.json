@@ -1,6 +1,6 @@
 {
-  "sim_version": "0.3.0-stage3",
-  "schema_version": 3,
+  "sim_version": "0.4.0-stage5a",
+  "schema_version": 4,
   "generation_version": 1,
 
   "world": {

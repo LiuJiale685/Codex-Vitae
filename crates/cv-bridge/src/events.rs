@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn event_kinds_are_listed() {
-        // Stage 3 扩展为 9 类（出生/死亡/账本/负池/灾害/发育/崩溃/恢复/灭绝）。
-        assert_eq!(event_kinds().len(), 9);
+        // Stage 3 扩展为 9 类；Stage 5A 追加繁殖与社会关系播报，共 11 类。
+        assert_eq!(event_kinds().len(), 11);
     }
 }

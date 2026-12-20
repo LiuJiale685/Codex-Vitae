@@ -267,8 +267,19 @@ fn legacy_v4_snapshot_loads_without_possession_section() {
     tail.extend_from_slice(&POSSESSION_SCHEMA_VERSION.to_le_bytes());
     tail.extend_from_slice(&(possession_json.len() as u32).to_le_bytes());
     tail.extend_from_slice(possession_json.as_bytes());
-    assert!(payload.ends_with(&tail), "v5 payload 应以 possession 段结尾");
-    let legacy_payload = &payload[..payload.len() - tail.len()];
+    // v6 在 possession 之后还有 social 段；构造 v4 旧档时两段都要去掉。
+    let social_json = serde_json::to_string(world.social()).unwrap();
+    let mut social_tail = Vec::new();
+    social_tail.extend_from_slice(&cv_world::social::SOCIAL_SCHEMA_VERSION.to_le_bytes());
+    social_tail.extend_from_slice(&(social_json.len() as u32).to_le_bytes());
+    social_tail.extend_from_slice(social_json.as_bytes());
+    assert!(payload.ends_with(&social_tail), "v6 payload 应以 social 段结尾");
+    let without_social = &payload[..payload.len() - social_tail.len()];
+    assert!(
+        without_social.ends_with(&tail),
+        "去掉 social 后应以 possession 段结尾"
+    );
+    let legacy_payload = &without_social[..without_social.len() - tail.len()];
 
     let mut hasher = cv_core::hash::StableHasher::new().domain("cv.snapshot.checksum");
     hasher.write_bytes(legacy_payload);

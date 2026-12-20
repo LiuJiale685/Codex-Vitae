@@ -134,6 +134,8 @@ async fn launch_info(state: State<'_, AppState>) -> Result<Value, String> {
         "ui": state.ui,
         "stage3": state.stage3,
         "observation": state.observation,
+        // Stage 5A：社会面板不在本阶段暴露；查询 API 已就绪但前端不展示。
+        "social": "not_exposed",
         "browser_only": false,
     }))
 }
@@ -292,6 +294,11 @@ async fn query(state: State<'_, AppState>, request: Value) -> Result<Value, Stri
         QueryResponse::Layer(_) => ("layer", Value::Null),
         QueryResponse::Possession(v) => {
             ("possession", serde_json::to_value(v).unwrap_or(Value::Null))
+        }
+        // Stage 5A：社会关系只读查询已就绪，但一期 UI 不展示（launch_info.social = not_exposed）。
+        QueryResponse::Social(v) => ("social", serde_json::to_value(v).unwrap_or(Value::Null)),
+        QueryResponse::SocialWindow(v) => {
+            ("social_window", serde_json::to_value(v).unwrap_or(Value::Null))
         }
         QueryResponse::Json(v) => (tag_of_json(&v), v),
         QueryResponse::Error { message } => ("error", json!({ "message": message })),
