@@ -36,14 +36,17 @@ use cv_bridge::{
     individual::IndividualDetail,
     layers::{build_layer, encode_layer, layer_payload, LayerGrid, LayerId, LayerStatus},
     pedigree::{PedigreeRequest, PedigreeView},
+    possession::PossessionView,
     stats::{collect_stats, RuntimeMetrics, TrendPoint},
     status::{status as build_status, EnvCellInfo},
     FrameHeader, OrganismSprite, StageInfo, WorldStatus,
 };
 use cv_config::stage2::Stage2Baseline;
 use cv_config::stage3::Stage3Baseline;
+use cv_config::stage4::Stage4Baseline;
 use cv_core::WorldConfig;
 use cv_world::env::DynamicsParams;
+use cv_world::possession::PossessionParams;
 use cv_world::world::World;
 
 /// 运行时配置（由 Stage 2 基线与启动参数合成）。
@@ -101,13 +104,18 @@ impl RuntimeConfig {
         Self::from_baseline(&baseline.stage2)
     }
 
+    /// 由 Stage 4 基线生成运行时配置（Stage 4 不改变模拟语义，只追加观察参数）。
+    pub fn from_stage4_baseline(baseline: &Stage4Baseline) -> Self {
+        Self::from_stage3_baseline(&baseline.stage3)
+    }
+
     /// 由基线构建世界（种子/种群可用命令行覆盖）。
     pub fn build_world(
         baseline: &Stage2Baseline,
         seed: Option<u64>,
         population: Option<u32>,
     ) -> Result<World, String> {
-        Self::build_world_inner(baseline, seed, population, None)
+        Self::build_world_inner(baseline, seed, population, None, None)
     }
 
     /// 由 Stage 3 基线构建世界：开启动态环境并下发 diel/season/weather/water 参数。
@@ -116,7 +124,22 @@ impl RuntimeConfig {
         seed: Option<u64>,
         population: Option<u32>,
     ) -> Result<World, String> {
-        Self::build_world_inner(&baseline.stage2, seed, population, Some(baseline))
+        Self::build_world_inner(&baseline.stage2, seed, population, Some(baseline), None)
+    }
+
+    /// 由 Stage 4 基线构建世界：Stage 3 全量参数 + 只读附身参数。
+    pub fn build_world_stage4(
+        baseline: &Stage4Baseline,
+        seed: Option<u64>,
+        population: Option<u32>,
+    ) -> Result<World, String> {
+        Self::build_world_inner(
+            &baseline.stage3.stage2,
+            seed,
+            population,
+            Some(&baseline.stage3),
+            Some(baseline.possession),
+        )
     }
 
     fn build_world_inner(
@@ -124,6 +147,7 @@ impl RuntimeConfig {
         seed: Option<u64>,
         population: Option<u32>,
         stage3: Option<&Stage3Baseline>,
+        possession: Option<PossessionParams>,
     ) -> Result<World, String> {
         let mut options = baseline.stage1.world_options();
         if let Some(seed) = seed {
@@ -148,6 +172,9 @@ impl RuntimeConfig {
             options.funnel_window_ticks = s3.reproduction_r1.window_ticks;
             options.funnel_min_sample_size = s3.reproduction_r1.min_sample_size;
             options.disaster = s3.disaster;
+        }
+        if let Some(possession) = possession {
+            options.possession = possession;
         }
         let mut world = World::build(options)?;
         if let Some(control) = Some(baseline.stage1.run_control.clone()) {
@@ -216,6 +243,13 @@ pub enum Query {
         interval: Option<f64>,
         major_multiple: Option<u32>,
     },
+    /// Stage 4 只读附身证据。`id=None` 使用当前观察对象；`Some` 可查死亡对象历史。
+    Possession {
+        id: Option<String>,
+        limit: Option<usize>,
+    },
+    /// 诊断快照（只读）：世界哈希与 Tick，用于只读性/降速语义证据。
+    Diagnostics,
 }
 
 /// 查询响应。
@@ -227,6 +261,7 @@ pub enum QueryResponse {
     EnvCell(Option<EnvCellInfo>),
     Layer(Vec<u8>),
     LayerCatalogue(Vec<LayerInfo>),
+    Possession(PossessionView),
     Json(serde_json::Value),
     Error { message: String },
 }
@@ -868,6 +903,18 @@ fn apply_command(
             };
             world.set_favorite(id, *on);
         }
+        EngineCommand::SetPossession { id } => {
+            let parsed = match id {
+                Some(id) => match cv_bridge::parse_id(id) {
+                    Ok(id) => Some(id),
+                    Err(e) => return reject("invalid_payload", e),
+                },
+                None => None,
+            };
+            if let Err(e) = world.set_possession(parsed) {
+                return reject("invalid_payload", e);
+            }
+        }
         EngineCommand::SaveSnapshot { path } => {
             // fatal 状态下世界可能处于「半提交」语义边界：禁止把不可信状态写盘，
             // 否则最后一个有效快照会被覆盖（PRD §7.2）。
@@ -947,6 +994,22 @@ fn handle_query(
             QueryResponse::Events(query_events(world, &filter))
         }
         Query::EnvCell { x, y } => QueryResponse::EnvCell(cv_bridge::env_cell(world, x, y)),
+        Query::Possession { id, limit } => {
+            let parsed = match id {
+                Some(id) => match cv_bridge::parse_id(&id) {
+                    Ok(id) => Some(id),
+                    Err(e) => return QueryResponse::Error { message: e },
+                },
+                None => None,
+            };
+            QueryResponse::Possession(cv_bridge::possession_view(world, parsed, limit.unwrap_or(64)))
+        }
+        Query::Diagnostics => QueryResponse::Json(serde_json::json!({
+            "tick": world.tick(),
+            "full_state_hash": world.full_state_hash(),
+            "possession_enabled": world.possession().enabled,
+            "observed": world.possession().observed.iter().copied().collect::<Vec<_>>(),
+        })),
         Query::Layer { id, full } => {
             let grid = build_layer(world, id, cfg.density_bins);
             let previous = if full { None } else { layer_cache.get(&id) };

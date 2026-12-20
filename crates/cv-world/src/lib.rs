@@ -14,6 +14,7 @@ pub mod geo;
 pub mod identity;
 pub mod ledger;
 pub mod life;
+pub mod possession;
 pub mod report;
 pub mod reproduction;
 pub mod scheduler;

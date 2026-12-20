@@ -1,9 +1,10 @@
 //! 个体面板与档案 DTO（PED-P1-01/02，PRD §6.2 个体面板）。
 //!
-//! 行为目标与失败原因属 Stage 4（只读附身 + 决策证据），这里只放**占位**，
-//! 并显式标注 `not_implemented`，不伪造“当前目标”或“失败原因”。
+//! 行为目标与失败原因来自引擎 `BehaviorState` 与 Stage 4 只读附身证据；
+//! 未附身个体只返回引擎当前状态，不伪造评分分解或历史。
 
 use cv_core::OrganismId;
+use cv_world::behavior::TargetRef;
 use cv_world::life::{Organism, OrganismState};
 use cv_world::world::World;
 use serde::{Deserialize, Serialize};
@@ -38,11 +39,26 @@ pub struct PhenotypeSummary {
     pub maintenance_e_per_tick: f64,
 }
 
-/// Stage 4 占位：行为目标/失败原因。
+/// Stage 4：行为证据摘要（来自引擎记录，不推测）。
+///
+/// 未附身个体只有引擎当前 `BehaviorState`（意图/目标/失败/冷却），
+/// 没有评分分解与历史；附身后可额外看到 `reason` / `executor` / 证据覆盖度。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BehaviorPlaceholder {
+pub struct BehaviorEvidenceDto {
+    /// `engine_state` / `possession` / `organism_dead` / `not_implemented`
     pub status: String,
     pub note: String,
+    pub intent: Option<String>,
+    pub target_kind: Option<String>,
+    pub target_cell: Option<u32>,
+    pub target_entity: Option<String>,
+    pub reason: Option<String>,
+    pub last_failure: Option<String>,
+    pub cooldown_until_tick: Option<u64>,
+    pub consecutive_failures: Option<u16>,
+    pub decision_tick: Option<u64>,
+    pub executor: Option<String>,
+    pub evidence_coverage: Option<String>,
 }
 
 /// 名称历史条目。
@@ -89,7 +105,7 @@ pub struct IndividualDetail {
     pub perception_radius_sbl: Option<f64>,
     /// 感知半径换算到环境格（1 格 = 10 SBL）。
     pub perception_radius_cells: Option<f64>,
-    pub behavior: BehaviorPlaceholder,
+    pub behavior: BehaviorEvidenceDto,
     pub taxon_status: String,
 }
 
@@ -128,11 +144,103 @@ fn genome_summary(o: &Organism) -> GenomeSummary {
     }
 }
 
-fn behavior_placeholder() -> BehaviorPlaceholder {
-    BehaviorPlaceholder {
-        status: "not_implemented".to_string(),
-        note: "行为目标、失败原因与决策证据属 Stage 4（只读附身）；本阶段不展示推测值"
-            .to_string(),
+fn behavior_evidence(
+    world: &World,
+    id: OrganismId,
+    organism: Option<&Organism>,
+) -> BehaviorEvidenceDto {
+    if !world.behavior_params().enabled {
+        return BehaviorEvidenceDto {
+            status: "not_implemented".to_string(),
+            note: "效用行为未启用（behavior.enabled=false）".to_string(),
+            intent: None,
+            target_kind: None,
+            target_cell: None,
+            target_entity: None,
+            reason: None,
+            last_failure: None,
+            cooldown_until_tick: None,
+            consecutive_failures: None,
+            decision_tick: None,
+            executor: None,
+            evidence_coverage: None,
+        };
+    }
+    let possessed = world.possession().is_observed(id.raw());
+    let alive = organism.filter(|o| o.is_alive()).is_some();
+    // 活体但未附身时不得暴露残留缓冲；死亡对象保留只读历史。
+    let buffer = if possessed || !alive {
+        world.possession().buffer(id.raw())
+    } else {
+        None
+    };
+    let latest = buffer.and_then(|b| b.latest());
+    match organism.filter(|o| o.is_alive()) {
+        Some(o) => {
+            let (intent, target_kind, target_cell, target_entity) = match o.behavior.target {
+                TargetRef::None => (o.behavior.intent.as_str().to_string(), "none".to_string(), None, None),
+                TargetRef::Cell(cell) => (
+                    o.behavior.intent.as_str().to_string(),
+                    "cell".to_string(),
+                    Some(cell),
+                    None,
+                ),
+                TargetRef::Entity(raw) => (
+                    o.behavior.intent.as_str().to_string(),
+                    "entity".to_string(),
+                    None,
+                    Some(id_text(OrganismId::from_raw(raw))),
+                ),
+            };
+            BehaviorEvidenceDto {
+                status: if possessed { "possession" } else { "engine_state" }.to_string(),
+                note: if possessed {
+                    "已附身：意图/目标/失败/冷却来自引擎记录；评分与历史见观察面板".to_string()
+                } else {
+                    "未附身：仅引擎当前行为状态，没有评分分解与历史证据".to_string()
+                },
+                intent: Some(intent),
+                target_kind: Some(target_kind),
+                target_cell,
+                target_entity,
+                reason: latest.map(|r| r.reason.as_str().to_string()),
+                last_failure: o.behavior.last_failure.map(|f| f.as_str().to_string()),
+                cooldown_until_tick: Some(o.behavior.cooldown_until_tick),
+                consecutive_failures: Some(o.behavior.consecutive_failures),
+                decision_tick: Some(o.behavior.decision_tick),
+                executor: latest.map(|r| r.executor.as_str().to_string()),
+                evidence_coverage: buffer.map(|b| b.coverage_str().to_string()),
+            }
+        }
+        None => BehaviorEvidenceDto {
+            status: "organism_dead".to_string(),
+            note: if latest.is_some() {
+                "个体已死亡：以下为只读历史证据，不自动附身后代".to_string()
+            } else {
+                "个体已死亡，且没有留下决策证据".to_string()
+            },
+            intent: latest.map(|r| r.intent.as_str().to_string()),
+            target_kind: latest.map(|r| match r.target {
+                TargetRef::None => "none".to_string(),
+                TargetRef::Cell(_) => "cell".to_string(),
+                TargetRef::Entity(_) => "entity".to_string(),
+            }),
+            target_cell: latest.and_then(|r| match r.target {
+                TargetRef::Cell(c) => Some(c),
+                _ => None,
+            }),
+            target_entity: latest.and_then(|r| match r.target {
+                TargetRef::Entity(raw) => Some(id_text(OrganismId::from_raw(raw))),
+                _ => None,
+            }),
+            reason: latest.map(|r| r.reason.as_str().to_string()),
+            last_failure: latest.and_then(|r| r.last_failure.map(|f| f.as_str().to_string())),
+            cooldown_until_tick: latest.map(|r| r.cooldown_until_tick),
+            consecutive_failures: latest.map(|r| r.consecutive_failures),
+            decision_tick: latest.map(|r| r.decision_tick),
+            executor: latest.map(|r| r.executor.as_str().to_string()),
+            evidence_coverage: buffer.map(|b| b.coverage_str().to_string()),
+        },
     }
 }
 
@@ -238,7 +346,7 @@ pub fn individual_detail(world: &World, id: OrganismId) -> Option<IndividualDeta
         phenotype,
         perception_radius_sbl: perception,
         perception_radius_cells: perception.map(|r| r / world.config().unit_profile.sbl_per_cell),
-        behavior: behavior_placeholder(),
+        behavior: behavior_evidence(world, id, organism),
         taxon_status: "not_implemented（Taxon 动态分类属 Stage 5B）".to_string(),
     })
 }

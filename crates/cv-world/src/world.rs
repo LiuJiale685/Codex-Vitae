@@ -133,6 +133,11 @@ pub struct World {
     /// 不参与模拟结算，也不进入 `full_state_hash`：它是玩家视角的元数据，
     /// 由快照的 `identity` 段单独持久化（ADR-0023）。
     identity: IdentityRegistry,
+    /// 只读附身注册表与决策证据缓冲（Stage 4）。
+    ///
+    /// 与 `identity` 同型：纯观察元数据，**不进入** `full_state_hash`，
+    /// 由快照的独立 `possession` 段持久化（ADR-0031/0032）。
+    possession: crate::possession::PossessionState,
     /// 事件日志（有界，累计计数单独维护）。
     events: EventLog,
     /// 每个 Tick 结算的账本快照，用于实时监测与验收。
@@ -197,6 +202,8 @@ pub struct WorldBuildOptions {
     pub max_population: u32,
     /// 命名规则（词表 + 序号位数 + 改名上限）。默认与 Stage 2 基线一致。
     pub naming_rule: NamingRule,
+    /// 只读附身参数（Stage 4）。
+    pub possession: crate::possession::PossessionParams,
 }
 
 impl WorldBuildOptions {
@@ -225,6 +232,7 @@ impl WorldBuildOptions {
             atmosphere_c: DEFAULT_ATMOSPHERE_CO2_C,
             max_population: 0,
             naming_rule: NamingRule::default(),
+            possession: crate::possession::PossessionParams::default(),
         }
     }
 
@@ -352,6 +360,12 @@ impl WorldBuildOptions {
     /// 覆盖命名规则（Stage 2）。
     pub fn with_naming_rule(mut self, naming_rule: NamingRule) -> Self {
         self.naming_rule = naming_rule;
+        self
+    }
+
+    /// 覆盖只读附身参数（Stage 4）。
+    pub fn with_possession(mut self, possession: crate::possession::PossessionParams) -> Self {
+        self.possession = possession;
         self
     }
 }
@@ -530,6 +544,7 @@ impl World {
             recent_births: Vec::new(),
             archive: Archive::new(),
             identity: IdentityRegistry::new(options.naming_rule),
+            possession: crate::possession::PossessionState::new(&options.possession),
             events: EventLog::default(),
             last_balance: None,
             ledger_violations: Vec::new(),
@@ -623,6 +638,7 @@ impl World {
             recent_births: Vec::new(),
             archive: Archive::new(),
             identity: IdentityRegistry::default(),
+            possession: crate::possession::PossessionState::default(),
             events: EventLog::default(),
             last_balance: None,
             ledger_violations: Vec::new(),
@@ -856,6 +872,34 @@ impl World {
     /// 身份扩展状态（展示名 / 名称历史 / 关注 / 收藏，只读）。
     pub fn identity(&self) -> &IdentityRegistry {
         &self.identity
+    }
+
+    /// 只读附身注册表与决策证据缓冲（Stage 4）。
+    pub fn possession(&self) -> &crate::possession::PossessionState {
+        &self.possession
+    }
+
+    /// 附身参数（只读）。
+    pub fn possession_params(&self) -> crate::possession::PossessionParams {
+        crate::possession::PossessionParams {
+            enabled: self.possession.enabled,
+            evidence_capacity: self.possession.capacity,
+            max_observed: self.possession.max_observed,
+        }
+    }
+
+    /// 设置只读附身对象（`None` 表示解除）。
+    ///
+    /// 只接受当前存活个体；该操作只改观察注册表，不写个体状态、不改变决策，
+    /// 也不进入 `full_state_hash`。
+    pub fn set_possession(&mut self, id: Option<OrganismId>) -> Result<(), String> {
+        match id {
+            Some(id) => self.possession.attach(&self.organisms, id),
+            None => {
+                self.possession.detach();
+                Ok(())
+            }
+        }
     }
 
     /// 改名（PED-P1-01）。目标可以已死亡；`organism_id` 不变。
@@ -1658,6 +1702,8 @@ impl World {
                 &self.behavior,
                 self.tick,
                 &mut self.behavior_window,
+                &self.possession.observed,
+                &mut self.possession.buffers,
             );
             changes += stats.switches;
         }
@@ -1830,6 +1876,8 @@ impl World {
             }
         }
         changes += mortality_stats.died as u32;
+        // 附身对象死亡后保留历史只读并标记死亡，避免注册表悬空引用。
+        self.possession.prune_dead(&self.organisms, self.tick);
         changes
     }
 
@@ -1989,6 +2037,9 @@ impl World {
         h.write_f64(self.total_energy());
         h.write_u64(self.archive.state_hash());
         h.write_u64(self.events.state_hash());
+        // 注意：`identity` 与 `possession` 是玩家视角的只读元数据，
+        // 明确不进入状态哈希——否则「附身前/后同 Tick」哈希会不同，
+        // TEST-POSS-01 的只读性证明将失效（Stage 4）。
 
         h.finish()
     }
@@ -2257,6 +2308,20 @@ impl World {
     pub(crate) fn restore_identity(&mut self, identity: IdentityRegistry) -> Result<(), String> {
         identity.rule.validate()?;
         self.identity = identity;
+        Ok(())
+    }
+
+    /// 恢复只读附身段（仅快照恢复使用）。
+    ///
+    /// 必须在 `restore_stage1` 之后调用：观察对象是否存活需要以恢复后的种群为准。
+    /// 旧档缺失该段时得到空注册表；观察对象已不存在则标记为死亡（保留历史）。
+    pub(crate) fn restore_possession(
+        &mut self,
+        mut possession: crate::possession::PossessionState,
+    ) -> Result<(), String> {
+        possession.repair();
+        self.possession = possession;
+        self.possession.prune_dead(&self.organisms, self.tick);
         Ok(())
     }
 

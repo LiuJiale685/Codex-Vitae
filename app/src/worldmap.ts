@@ -10,6 +10,7 @@ import {
   Sprite,
   Texture,
   CanvasSource,
+  Text,
 } from "pixi.js";
 
 export interface SpriteDto {
@@ -48,6 +49,8 @@ export interface WorldMapOptions {
   onSelectSprite?: (id: bigint | null) => void;
   onSelectCell?: (x: number, y: number) => void;
   onCameraChange?: (info: { spanCells: number; centerCells: [number, number] }) => void;
+  /** 用户手动缩放/拖拽后自动解除镜头跟随（附身仍在，只是不再强制居中）。 */
+  onFollowLost?: () => void;
 }
 
 const TERRAIN_COLORS: Array<[number, number, number]> = [
@@ -90,6 +93,14 @@ export interface ContourSegmentDto {
   major: boolean;
 }
 
+export interface ObservationOverlay {
+  x: number;
+  y: number;
+  perceptionSbl: number;
+  target?: { x: number; y: number; within: boolean } | null;
+  label: string;
+}
+
 export class WorldMap {
   private app = new Application();
   private worldContainer = new Container();
@@ -97,11 +108,17 @@ export class WorldMap {
   private envSprite: Sprite | null = null;
   private eventGraphics = new Graphics();
   private contourGraphics = new Graphics();
+  private observationGraphics = new Graphics();
+  private observationLabel = new Text({
+    text: "",
+    style: { fontFamily: "Segoe UI", fontSize: 12, fill: 0xffffff, stroke: { color: 0x000000, width: 2 } },
+  });
   private organisms = new Container();
   private selection = new Graphics();
   private spritePool = new Map<bigint, Sprite>();
   private organismTexture: Texture | null = null;
   private sprites: SpriteDto[] = [];
+  private followId: bigint | null = null;
 
   private worldSizeSbl: number;
   private gridSize: number;
@@ -138,6 +155,10 @@ export class WorldMap {
     this.worldContainer.addChild(this.contourGraphics);
     this.worldContainer.addChild(this.organisms);
     this.worldContainer.addChild(this.selection);
+    this.worldContainer.addChild(this.observationGraphics);
+    this.observationLabel.anchor.set(0.5, 0);
+    this.observationLabel.visible = false;
+    this.worldContainer.addChild(this.observationLabel);
     this.drawSelection();
     this.attachInput(canvas);
     this.applyCamera();
@@ -176,6 +197,7 @@ export class WorldMap {
   private attachInput(canvas: HTMLCanvasElement): void {
     canvas.addEventListener("wheel", (ev) => {
       ev.preventDefault();
+      this.breakFollow();
       const rect = canvas.getBoundingClientRect();
       const px = ev.clientX - rect.left;
       const py = ev.clientY - rect.top;
@@ -192,6 +214,7 @@ export class WorldMap {
     });
 
     canvas.addEventListener("pointerdown", (ev) => {
+      this.breakFollow();
       this.dragging = true;
       this.dragMoved = 0;
       this.dragStart = { x: ev.clientX, y: ev.clientY };
@@ -220,6 +243,13 @@ export class WorldMap {
         this.handleClick(ev.clientX - rect.left, ev.clientY - rect.top);
       }
     });
+  }
+
+  private breakFollow(): void {
+    if (this.followId !== null) {
+      this.followId = null;
+      this.opts.onFollowLost?.();
+    }
   }
 
   private clampCenter(): void {
@@ -314,6 +344,58 @@ export class WorldMap {
     this.applyCamera();
   }
 
+  /** 附身镜头跟随；`id=null` 取消跟随。 */
+  setFollow(id: bigint | null): void {
+    this.followId = id;
+    if (id !== null) {
+      const s = this.sprites.find((sp) => sp.id === id);
+      if (s) {
+        this.focusOn(s.x, s.y);
+      }
+    }
+  }
+
+  /** 居中到世界坐标（SBL），保持当前视野宽度。 */
+  focusOn(x: number, y: number): void {
+    this.center = { x, y };
+    this.clampCenter();
+    this.applyCamera();
+  }
+
+  /** 感知圈 + 目标连线 + 意图/失败标签（VIEW-004，纯显示，不参与采样）。 */
+  setObservation(overlay: ObservationOverlay | null): void {
+    this.observationGraphics.clear();
+    if (!overlay) {
+      this.observationLabel.visible = false;
+      return;
+    }
+    const scale = this.worldContainer.scale.x || 1;
+    this.observationGraphics
+      .circle(overlay.x, overlay.y, Math.max(0.1, overlay.perceptionSbl))
+      .stroke({ width: 1.2 / scale, color: 0x8fd0ff, alpha: 0.75 });
+    if (overlay.target) {
+      this.observationGraphics
+        .moveTo(overlay.x, overlay.y)
+        .lineTo(overlay.target.x, overlay.target.y)
+        .stroke({
+          width: 1.2 / scale,
+          color: overlay.target.within ? 0x9fe28f : 0xe0a458,
+          alpha: 0.9,
+        });
+      this.observationGraphics
+        .circle(overlay.target.x, overlay.target.y, 3 / scale)
+        .fill({ color: overlay.target.within ? 0x9fe28f : 0xe0a458, alpha: 0.9 });
+    }
+    this.observationLabel.text = overlay.label;
+    this.observationLabel.position.set(overlay.x + 10 / scale, overlay.y + 8 / scale);
+    this.observationLabel.scale.set(1 / scale);
+    this.observationLabel.visible = true;
+  }
+
+  clearObservation(): void {
+    this.setObservation(null);
+  }
+
   setSprites(sprites: SpriteDto[]): void {
     this.sprites = sprites;
     if (!this.organismTexture) {
@@ -363,6 +445,18 @@ export class WorldMap {
       }
     }
     this.drawSelection();
+    if (this.followId !== null) {
+      const s = this.sprites.find((sp) => sp.id === this.followId);
+      if (s) {
+        this.center = { x: s.x, y: s.y };
+        this.clampCenter();
+        this.applyCamera();
+      } else {
+        // 被附身个体消失/死亡：解除跟随，但不改变附身证据（历史仍可查）。
+        this.followId = null;
+        this.opts.onFollowLost?.();
+      }
+    }
   }
 
   private makeCircleTexture(): Texture {

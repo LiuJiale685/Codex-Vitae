@@ -30,8 +30,30 @@ interface LaunchInfo {
   config_path: string;
   ui?: UiConfig;
   stage3?: Json;
+  observation?: ObservationConfig;
   browser_only: boolean;
 }
+
+/** Stage 4 观察参数（来自 `config/stage4_baseline.json`，前端禁止硬编码）。 */
+interface ObservationConfig {
+  possession: { enabled: boolean; evidence_capacity: number; max_observed: number };
+  auto_slowdown: boolean;
+  slowdown_speed: number;
+  slowdown_warn_speed: number;
+  follow_camera: boolean;
+  query_interval_ms: number;
+  history_limit: number;
+}
+
+const DEFAULT_OBSERVATION: ObservationConfig = {
+  possession: { enabled: true, evidence_capacity: 512, max_observed: 1 },
+  auto_slowdown: false,
+  slowdown_speed: 10,
+  slowdown_warn_speed: 10,
+  follow_camera: true,
+  query_interval_ms: 250,
+  history_limit: 128,
+};
 
 /** 基线缺省值（`config/stage2_baseline.json` 的 `ui`/`bridge` 段）。 */
 const DEFAULT_UI: UiConfig = {
@@ -169,8 +191,114 @@ interface IndividualDto {
   } | null;
   perception_radius_sbl: number | null;
   perception_radius_cells: number | null;
-  behavior: { status: string; note: string };
+  behavior: {
+    status: string;
+    note: string;
+    intent?: string | null;
+    target_kind?: string | null;
+    target_cell?: number | null;
+    target_entity?: string | null;
+    reason?: string | null;
+    last_failure?: string | null;
+    cooldown_until_tick?: number | null;
+    consecutive_failures?: number | null;
+    decision_tick?: number | null;
+    executor?: string | null;
+    evidence_coverage?: string | null;
+  };
   taxon_status: string;
+}
+
+interface EvidenceInputsDto {
+  energy_reserve: number;
+  water_store: number;
+  health: number;
+  maintenance_e: number;
+  age_ticks: number;
+  maturity_ticks: number;
+  sexual_reproduction: boolean;
+  motile: boolean;
+  thermal_factor: number;
+  cell: number | null;
+  environment_ok: boolean;
+  perception_sbl: number;
+}
+
+interface DecisionEvidenceDto {
+  tick: number;
+  organism_id: string;
+  intent: string;
+  target_kind: string;
+  target_cell: number | null;
+  target_entity: string | null;
+  reason: string;
+  candidate_reason: string | null;
+  inputs: EvidenceInputsDto;
+  score: {
+    need: number;
+    gain: number;
+    distance: number;
+    env_penalty: number;
+    risk: number | null;
+    total: number;
+    risk_note: string;
+  } | null;
+  candidate_score: {
+    need: number;
+    gain: number;
+    distance: number;
+    env_penalty: number;
+    risk: number | null;
+    total: number;
+    risk_note: string;
+  } | null;
+  last_failure: string | null;
+  cooldown_until_tick: number;
+  consecutive_failures: number;
+  decision_tick: number;
+  locked_until_tick: number;
+  executor: string;
+  executor_note: string;
+}
+
+interface TargetResolutionDto {
+  target_kind: string;
+  target_cell: number | null;
+  target_entity: string | null;
+  position: [number, number] | null;
+  distance_sbl: number | null;
+  within_perception: boolean | null;
+  target_state: string;
+}
+
+interface PossessionView {
+  status: string;
+  note: string;
+  subject: {
+    id: string;
+    name: string;
+    alive: boolean;
+    trophic_mode: string;
+    position: [number, number] | null;
+    perception_sbl: number | null;
+    perception_cells: number | null;
+    energy_reserve: number | null;
+    water_store: number | null;
+    health: number | null;
+  } | null;
+  current: DecisionEvidenceDto | null;
+  history: DecisionEvidenceDto[];
+  target: TargetResolutionDto | null;
+  failure_classes: Array<{ class: string; supported: boolean; count_in_buffer: number; note: string }>;
+  observation: {
+    behavior_enabled: boolean;
+    evidence_records: number;
+    capacity: number;
+    dropped: number;
+    coverage: string;
+    last_decision_tick: number | null;
+    executor: string | null;
+  };
 }
 
 interface EnvCellDto {
@@ -267,6 +395,10 @@ const state = {
   frames: 0,
   lastFrameAt: performance.now(),
   evidenceLayers: [] as Json[],
+  possessedId: null as string | null,
+  possession: null as PossessionView | null,
+  autoSlowed: false,
+  followLost: false,
 };
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -502,6 +634,7 @@ function renderPublished(pub: PublishedDto): void {
 
   renderStats(pub.stats);
   drawTrend(pub.stats);
+  updatePossessionBanner();
   $("events-count").textContent = `累计 ${pub.stats.events.total_recorded} / 缓冲 ${pub.stats.events.buffered}`;
 }
 
@@ -600,6 +733,25 @@ function renderIndividual(ind: IndividualDto | null): void {
     return;
   }
   $("ind-label").textContent = ind.id;
+  const b = ind.behavior;
+  const targetText =
+    b.target_kind === "entity"
+      ? `实体 ${b.target_entity ?? "?"}`
+      : b.target_kind === "cell"
+        ? `格 ${b.target_cell ?? "?"}`
+        : "无";
+  const behaviorRows: Array<[string, string]> = [
+    ["行为状态", `${b.status} — ${b.note}`],
+    ["当前意图", b.intent ?? "—"],
+    ["当前目标", `${b.target_kind ?? "—"} / ${targetText}`],
+    ["决策原因", b.reason ?? "—"],
+    ["最近失败", b.last_failure ?? "—"],
+    ["冷却截止 Tick", b.cooldown_until_tick == null ? "—" : b.cooldown_until_tick.toString()],
+    ["连续失败", b.consecutive_failures == null ? "—" : b.consecutive_failures.toString()],
+    ["上次决策 Tick", b.decision_tick == null ? "—" : b.decision_tick.toString()],
+    ["执行器", b.executor ?? "—"],
+    ["证据覆盖度", b.evidence_coverage ?? "—"],
+  ];
   const rows: Array<[string, string]> = [
     ["名称", `${ind.name}${ind.alive ? "" : "（已死亡）"}`],
     ["状态", ind.alive ? "ALIVE" : `DEAD @${ind.death_tick ?? "?"}`],
@@ -618,14 +770,19 @@ function renderIndividual(ind: IndividualDto | null): void {
     ["基因", ind.genome
       ? `体型 ${ind.genome.body_scale.toFixed(2)} · 代谢 ${ind.genome.maintenance_rate.toFixed(2)} · 感知 ${ind.genome.perception_range.toFixed(1)} · 最适温 ${ind.genome.thermal_optimum ?? "待校准"}`
       : "—"],
-    ["行为目标", `${ind.behavior.status} — ${ind.behavior.note}`],
+    ...behaviorRows,
     ["Taxon", ind.taxon_status],
   ];
   $("ind-body").innerHTML = rows
     .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`)
     .join("");
-  $("ind-behavior").textContent = "提示：行为目标/失败原因属 Stage 4，当前为未实现占位。";
-  $("ind-behavior").classList.add("warn");
+  $("ind-behavior").textContent =
+    b.status === "possession"
+      ? "已附身：完整证据（评分/历史/感知判定）见“观察模式”面板。"
+      : b.status === "engine_state"
+        ? "未附身：只显示引擎当前行为状态；评分分解与历史需要只读附身。"
+        : b.note;
+  $("ind-behavior").classList.toggle("warn", b.status === "not_implemented");
 }
 
 function renderEvents(page: EventPage): void {
@@ -984,6 +1141,278 @@ async function refreshStage3(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- 只读附身
+
+const POSSESSION_STATUS_TEXT: Record<string, string> = {
+  ok: "观察中",
+  not_possessed: "未附身",
+  insufficient_evidence: "证据不足",
+  organism_dead: "个体已死亡",
+  unknown_target: "目标不存在",
+  not_implemented: "行为未启用",
+};
+
+function targetSummary(rec: DecisionEvidenceDto): string {
+  if (rec.target_kind === "entity") return `实体 ${rec.target_entity ?? "?"}`;
+  if (rec.target_kind === "cell") return `格 ${rec.target_cell ?? "?"}`;
+  return "无目标";
+}
+
+function renderPossession(view: PossessionView | null): void {
+  state.possession = view;
+  const statusEl = $("poss-status");
+  const subjectEl = $("poss-subject");
+  const currentEl = $("poss-current");
+  const scoreEl = $("poss-score");
+  const failuresEl = $("poss-failures");
+  const historyEl = $("poss-history");
+  if (!view) {
+    statusEl.textContent = "未附身";
+    subjectEl.textContent = "选择个体后点击“只读附身”";
+    currentEl.textContent = "—";
+    scoreEl.textContent = "—";
+    failuresEl.textContent = "—";
+    historyEl.textContent = "—";
+    state.map?.clearObservation();
+    return;
+  }
+  statusEl.textContent = `${POSSESSION_STATUS_TEXT[view.status] ?? view.status} · 证据 ${view.observation.evidence_records}/${view.observation.capacity}`;
+  statusEl.title = view.note;
+
+  if (!view.subject) {
+    subjectEl.textContent = view.note;
+  } else {
+    const s = view.subject;
+    subjectEl.innerHTML = [
+      ["个体", `${s.name} (${s.id})`],
+      ["状态", s.alive ? "ALIVE" : "DEAD（只读历史）"],
+      ["功能群", s.trophic_mode],
+      ["位置(SBL)", s.position ? `${s.position[0].toFixed(1)}, ${s.position[1].toFixed(1)}` : "—"],
+      ["感知", s.perception_cells == null ? "—" : `${s.perception_cells.toFixed(2)} 格 / ${s.perception_sbl?.toFixed(1)} SBL`],
+      ["能量/水/健康", `${(s.energy_reserve ?? 0).toFixed(2)} / ${(s.water_store ?? 0).toFixed(2)} / ${(s.health ?? 0).toFixed(2)}`],
+      ["证据覆盖度", `${view.observation.coverage}（丢失 ${view.observation.dropped}）`],
+    ]
+      .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`)
+      .join("");
+  }
+
+  const cur = view.current;
+  if (!cur) {
+    currentEl.textContent = view.note;
+  } else {
+    const t = view.target;
+    const rows: Array<[string, string]> = [
+      ["意图", cur.intent],
+      ["目标", `${cur.target_kind} / ${targetSummary(cur)}`],
+      ["决策原因", cur.reason],
+      ["候选原因", cur.candidate_reason ?? "—"],
+      ["上次决策 Tick", cur.decision_tick.toString()],
+      ["最近失败", cur.last_failure ?? "无"],
+      ["冷却截止 Tick", cur.cooldown_until_tick.toString()],
+      ["连续失败", cur.consecutive_failures.toString()],
+      ["执行器", cur.executor],
+      ["目标定位", t == null ? "—" : `${t.target_state} · ${t.within_perception == null ? "—" : t.within_perception ? "在感知内" : "超出感知"} · ${t.distance_sbl == null ? "—" : `${t.distance_sbl.toFixed(2)} SBL`}`],
+      ["执行说明", cur.executor_note],
+    ];
+    currentEl.innerHTML = rows
+      .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`)
+      .join("");
+    const score = cur.score;
+    const inputs = cur.inputs;
+    const scoreRows: Array<[string, string]> = score
+      ? [
+          ["需求", score.need.toFixed(3)],
+          ["收益", score.gain.toFixed(3)],
+          ["距离成本", score.distance.toFixed(3)],
+          ["环境惩罚", score.env_penalty.toFixed(3)],
+          ["风险", score.risk === null ? "未接线（不是 0）" : score.risk.toFixed(3)],
+          ["当前总分", score.total.toFixed(3)],
+          ...(cur.candidate_score
+            ? ([
+                ["候选总分", cur.candidate_score.total.toFixed(3)],
+                ["候选·需求/收益", `${cur.candidate_score.need.toFixed(3)} / ${cur.candidate_score.gain.toFixed(3)}`],
+              ] as Array<[string, string]>)
+            : []),
+          ["输入·能量", inputs.energy_reserve.toFixed(3)],
+          ["输入·水", inputs.water_store.toFixed(3)],
+          ["输入·维持代谢", inputs.maintenance_e.toFixed(4)],
+          ["输入·年龄/成熟", `${inputs.age_ticks} / ${inputs.maturity_ticks}`],
+          ["输入·可移动/可繁殖", `${inputs.motile ? "是" : "否"} / ${inputs.sexual_reproduction ? "是" : "否"}`],
+          ["输入·温度适宜", `${inputs.thermal_factor.toFixed(3)}（${inputs.environment_ok ? "ok" : "不适"}）`],
+          ["输入·感知(SBL)", inputs.perception_sbl.toFixed(1)],
+        ]
+      : [["评分", "该决策没有评分分解（失败/冷却路径）"]];
+    scoreEl.innerHTML = scoreRows
+      .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`)
+      .join("");
+  }
+
+  failuresEl.innerHTML = view.failure_classes
+    .map(
+      (f) =>
+        `<span>${escapeHtml(f.class)}${f.supported ? "" : "（不可达）"}</span><b>${f.count_in_buffer}</b>`
+    )
+    .join("");
+
+  historyEl.innerHTML = view.history.length
+    ? view.history
+        .slice()
+        .reverse()
+        .map(
+          (r) =>
+            `<div class="event"><b>t${escapeHtml(r.tick)}</b> ${escapeHtml(r.intent)} · ${escapeHtml(
+              r.reason
+            )}${
+              r.candidate_reason && r.candidate_reason !== r.reason
+                ? `（候选 ${escapeHtml(r.candidate_reason)}）`
+                : ""
+            } · ${escapeHtml(targetSummary(r))}${r.last_failure ? ` · 失败 ${escapeHtml(r.last_failure)}` : ""}</div>`
+        )
+        .join("")
+    : "—";
+
+  // 地图叠加：感知圈、目标连线、意图/失败标签（纯显示，不改采样尺度）。
+  const s = view.subject;
+  if (s?.alive && s.position && s.perception_sbl != null) {
+    const t = view.target;
+    const label = [
+      cur?.intent ?? "—",
+      cur?.reason ?? "",
+      cur?.last_failure ? `失败:${cur.last_failure}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    state.map?.setObservation({
+      x: s.position[0],
+      y: s.position[1],
+      perceptionSbl: s.perception_sbl,
+      target:
+        t?.position != null
+          ? { x: t.position[0], y: t.position[1], within: t.within_perception === true }
+          : null,
+      label,
+    });
+  } else {
+    state.map?.clearObservation();
+  }
+}
+
+async function refreshPossession(): Promise<void> {
+  const obs = state.launch?.observation ?? DEFAULT_OBSERVATION;
+  try {
+    const res = await query({
+      kind: "possession",
+      id: state.possessedId,
+      limit: obs.history_limit,
+    });
+    const view = (res.value ?? null) as PossessionView | null;
+    renderPossession(view);
+    if (view?.subject && state.possessedId === null && view.status !== "not_possessed") {
+      // 快照恢复了附身注册表：前端接管该对象继续观察。
+      state.possessedId = view.subject.id;
+    }
+    if (view?.subject?.position && !state.followLost && obs.follow_camera) {
+      state.map?.setFollow(BigInt(view.subject.id));
+    }
+    if (view?.status === "not_possessed") {
+      state.possessedId = null;
+      state.autoSlowed = false;
+      state.followLost = false;
+      $("mode-badge").hidden = true;
+      state.map?.setFollow(null);
+    }
+    updateFollowButton();
+  } catch (err) {
+    showQueryError("poss-current", err);
+  }
+}
+
+async function attachPossession(): Promise<void> {
+  const obs = state.launch?.observation ?? DEFAULT_OBSERVATION;
+  if (!obs.possession.enabled) {
+    $("poss-subject").textContent = "只读附身未启用（possession.enabled=false）";
+    return;
+  }
+  if (!state.selectedId) {
+    $("poss-subject").textContent = "请先在地图上选择一个个体";
+    return;
+  }
+  const id = state.selectedId;
+  const result = await submit({ type: "set_possession", id });
+  if (!result.accepted) {
+    $("poss-subject").textContent = `附身失败：${result.code} ${result.message}`;
+    return;
+  }
+  state.possessedId = id;
+  state.followLost = false;
+  state.autoSlowed = false;
+  $("mode-badge").hidden = false;
+  if (obs.follow_camera) {
+    state.map?.setFollow(BigInt(id));
+  }
+  updateFollowButton();
+  await refreshPossession();
+}
+
+async function detachPossession(): Promise<void> {
+  await submit({ type: "set_possession", id: null });
+  state.possessedId = null;
+  state.possession = null;
+  state.autoSlowed = false;
+  state.followLost = false;
+  $("mode-badge").hidden = true;
+  $("poss-banner").hidden = true;
+  state.map?.setFollow(null);
+  state.map?.clearObservation();
+  updateFollowButton();
+  renderPossession(null);
+}
+
+/** 用户拖拽/缩放后暂不跟随；这里提供显式恢复入口。 */
+function updateFollowButton(): void {
+  const obs = state.launch?.observation ?? DEFAULT_OBSERVATION;
+  const alive = state.possession?.subject?.alive === true;
+  $("btn-follow").hidden = !(
+    obs.follow_camera &&
+    state.possessedId &&
+    state.followLost &&
+    alive
+  );
+}
+
+/** 高倍率附身保护：默认只提示；`auto_slowdown` 开启时降到合法档位。 */
+function updatePossessionBanner(): void {
+  const obs = state.launch?.observation ?? DEFAULT_OBSERVATION;
+  const banner = $("poss-banner");
+  const badge = $("mode-badge");
+  const status = state.published?.status;
+  if (!state.possessedId || !status) {
+    banner.hidden = true;
+    badge.hidden = true;
+    state.autoSlowed = false;
+    return;
+  }
+  badge.hidden = false;
+  badge.textContent = `只读附身 · 实际 ${status.actual_ticks_per_sec.toFixed(0)} Tick/s`;
+  const over = !status.paused && status.target_speed > obs.slowdown_warn_speed;
+  if (!over) {
+    banner.hidden = true;
+    state.autoSlowed = false;
+    return;
+  }
+  banner.hidden = false;
+  banner.textContent = `高倍率附身：目标 ${status.target_speed}x / 实际 ${status.actual_ticks_per_sec.toFixed(
+    0
+  )} Tick/s。降速只改推进速度，不改变 Tick 语义。${
+    obs.auto_slowdown ? `已自动降速到 ${obs.slowdown_speed}x（可在基线关闭）。` : "可在基线开启自动降速。"
+  }`;
+  banner.classList.add("warn");
+  if (obs.auto_slowdown && status.target_speed > obs.slowdown_speed && !state.autoSlowed) {
+    state.autoSlowed = true;
+    void submit({ type: "set_speed", multiplier: obs.slowdown_speed }).then(() => refreshPossession());
+  }
+}
+
 // ---------------------------------------------------------------- 轮询与图层
 
 async function pollOnce(): Promise<void> {
@@ -1228,6 +1657,14 @@ function bindControls(): void {
       await selectIndividual(state.selectedId!);
     });
   });
+  $("btn-possess").addEventListener("click", () => void attachPossession());
+  $("btn-unpossess").addEventListener("click", () => void detachPossession());
+  $("btn-follow").addEventListener("click", () => {
+    if (!state.possessedId) return;
+    state.followLost = false;
+    state.map?.setFollow(BigInt(state.possessedId));
+    updateFollowButton();
+  });
   $("ped-query").addEventListener("click", () => {
     if (state.selectedId) void loadPedigree(state.selectedId, "reset");
   });
@@ -1467,6 +1904,11 @@ async function boot(): Promise<void> {
       }
     },
     onSelectCell: (x, y) => void selectCell(x, y),
+    onFollowLost: () => {
+      // 用户手动拖拽/缩放后不再强制居中；附身证据仍继续采集。
+      state.followLost = true;
+      updateFollowButton();
+    },
     onCameraChange: (info) => {
       const hud = $("map-hud");
       const chapter = `视野 ${info.spanCells.toFixed(1)} 格 · 中心 ${info.centerCells[0].toFixed(1)}, ${info.centerCells[1].toFixed(1)}`;
@@ -1490,11 +1932,18 @@ async function boot(): Promise<void> {
   await startLayerLoop(false);
   await refreshEvents();
   await refreshStage3();
+  await refreshPossession();
   logLine("boot: panels initialised");
   const refreshMs = Math.max(20, 1000 / (ui.refresh_hz > 0 ? ui.refresh_hz : 10));
   const layerMs = Math.max(200, 1000 / (ui.layer_refresh_hz > 0 ? ui.layer_refresh_hz : 1));
+  const obs = launch.observation ?? DEFAULT_OBSERVATION;
   startPolling(refreshMs);
   window.setInterval(() => void startLayerLoop(false), layerMs);
+  // 附身证据轮询：只读查询在引擎提交点执行，不阻塞模拟。
+  window.setInterval(
+    () => void refreshPossession(),
+    Math.max(50, obs.query_interval_ms)
+  );
   // 事件面板低频自动刷新（事件环有界，只展示最近窗口）。
   window.setInterval(() => void refreshEvents(), 5000);
   // Stage 3 面板低频刷新（天气/漏斗/行为/播报）。

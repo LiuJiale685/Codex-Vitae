@@ -29,6 +29,8 @@ pub enum EngineCommand {
     Rename { id: String, name: String },
     SetWatch { id: String, on: bool },
     SetFavorite { id: String, on: bool },
+    /// 只读附身（Stage 4）：`id=None` 表示解除。不改变个体决策。
+    SetPossession { id: Option<String> },
     SaveSnapshot { path: String },
     LoadSnapshot { path: String },
 }
@@ -43,6 +45,7 @@ impl EngineCommand {
             EngineCommand::Rename { .. } => "rename",
             EngineCommand::SetWatch { .. } => "set_watch",
             EngineCommand::SetFavorite { .. } => "set_favorite",
+            EngineCommand::SetPossession { .. } => "set_possession",
             EngineCommand::SaveSnapshot { .. } => "save_snapshot",
             EngineCommand::LoadSnapshot { .. } => "load_snapshot",
         }
@@ -219,6 +222,13 @@ impl CommandEnvelope {
                 crate::types::parse_id(id).map_err(|e| CommandReject::InvalidPayload {
                     reason: e,
                 })?;
+            }
+            EngineCommand::SetPossession { id } => {
+                if let Some(id) = id {
+                    crate::types::parse_id(id).map_err(|e| CommandReject::InvalidPayload {
+                        reason: e,
+                    })?;
+                }
             }
             EngineCommand::SaveSnapshot { path } | EngineCommand::LoadSnapshot { path } => {
                 if path.trim().is_empty() || path.contains('\0') {

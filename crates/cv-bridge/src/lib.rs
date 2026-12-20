@@ -16,6 +16,7 @@ pub mod frame;
 pub mod individual;
 pub mod layers;
 pub mod pedigree;
+pub mod possession;
 pub mod stage;
 pub mod stats;
 pub mod status;
@@ -30,7 +31,11 @@ pub use frame::{
     decode_organisms, encode_organisms, FrameHeader, OrganismSprite, FRAME_FORMAT_VERSION,
     FRAME_MAGIC,
 };
-pub use individual::{BehaviorPlaceholder, GenomeSummary, IndividualDetail, NameEntryDto, PhenotypeSummary};
+pub use individual::{BehaviorEvidenceDto, GenomeSummary, IndividualDetail, NameEntryDto, PhenotypeSummary};
+pub use possession::{
+    possession_view, DecisionEvidenceDto, DecisionInputsDto, FailureClassDto, ObservationMetaDto,
+    PossessionSubjectDto, PossessionView, ScoreBreakdownDto, TargetResolutionDto,
+};
 pub use layers::{
     decode_layer, encode_layer, LayerGrid, LayerId, LayerPayload, LayerStatus, UI_LAYER_COUNT,
 };

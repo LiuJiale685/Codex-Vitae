@@ -70,6 +70,7 @@
             <span id="metric-actual">实际 0 Tick/s</span>
             <span id="metric-fps">渲染 0 FPS</span>
             <span id="metric-latency">p50 — / p95 —</span>
+            <span id="mode-badge" class="badge" hidden>只读附身</span>
             <span id="cmd-stat">命令 —</span>
           </div>
         </section>
@@ -118,7 +119,27 @@
               <button id="btn-watch">关注</button>
               <button id="btn-favorite">收藏</button>
             </div>
+            <div class="row-actions">
+              <button id="btn-possess">只读附身</button>
+              <button id="btn-unpossess">解除附身</button>
+              <button id="btn-follow" hidden>恢复跟随</button>
+              <span class="hint">附身不改变个体决策</span>
+            </div>
             <div class="hint" id="ind-behavior"></div>
+          </section>
+
+          <section class="panel" id="panel-possession">
+            <h3>观察模式 <span class="sub" id="poss-status">未附身</span></h3>
+            <div id="poss-banner" class="hint" hidden></div>
+            <div id="poss-subject" class="kv">选择个体后点击“只读附身”</div>
+            <div class="trend-title">当前决策证据（引擎记录）</div>
+            <div id="poss-current" class="kv">—</div>
+            <div class="trend-title">评分分解 / 输入</div>
+            <div id="poss-score" class="kv">—</div>
+            <div class="trend-title">9 类失败（supported 标记）</div>
+            <div id="poss-failures" class="kv">—</div>
+            <div class="trend-title">最近证据（新→旧）</div>
+            <div id="poss-history" class="list">—</div>
           </section>
 
           <section class="panel" id="panel-pedigree">

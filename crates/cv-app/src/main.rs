@@ -18,6 +18,7 @@ use cv_bridge::events::EventFilter;
 use cv_bridge::layers::LayerId;
 use cv_bridge::pedigree::PedigreeRequest;
 use cv_config::stage3::Stage3Baseline;
+use cv_config::stage4::Stage4Baseline;
 use cv_runtime::{EngineHandle, Query, QueryResponse, RuntimeConfig};
 use serde_json::{json, Value};
 use tauri::State;
@@ -34,6 +35,8 @@ struct AppState {
     ui: Value,
     /// Stage 3 动态环境参数（来自同一基线，禁止前端硬编码）。
     stage3: Value,
+    /// Stage 4 只读观察参数（附身容量、降速阈值、轮询节奏）。
+    observation: Value,
 }
 
 #[derive(Debug, Default)]
@@ -85,22 +88,38 @@ fn parse_args() -> Args {
     args
 }
 
-fn resolve_config(arg: Option<PathBuf>) -> Result<(PathBuf, Stage3Baseline), String> {
+fn resolve_config(arg: Option<PathBuf>) -> Result<(PathBuf, Stage4Baseline), String> {
     if let Some(path) = arg {
-        let baseline = Stage3Baseline::load(&path)?;
-        return Ok((path, baseline));
+        return Ok((path.clone(), load_stage4_or_stage3(&path)?));
     }
     let candidates = [
-        PathBuf::from("config/stage3_baseline.json"),
-        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/stage3_baseline.json")),
+        PathBuf::from("config/stage4_baseline.json"),
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/stage4_baseline.json")),
     ];
     for path in candidates {
         if path.exists() {
-            let baseline = Stage3Baseline::load(&path)?;
-            return Ok((path, baseline));
+            return Ok((path.clone(), load_stage4_or_stage3(&path)?));
         }
     }
-    Err("找不到 config/stage3_baseline.json；请用 --config 指定".to_string())
+    Err("找不到 config/stage4_baseline.json；请用 --config 指定".to_string())
+}
+
+/// 优先按 Stage 4 解析；若指向 Stage 3 基线，则沿用其全部参数并补 Stage 4 默认观察段。
+fn load_stage4_or_stage3(path: &PathBuf) -> Result<Stage4Baseline, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("读取配置失败 {}: {e}", path.display()))?;
+    match Stage4Baseline::from_json(&text) {
+        Ok(baseline) => Ok(baseline),
+        Err(stage4_err) => match Stage3Baseline::from_json(&text) {
+            Ok(stage3) => Ok(Stage4Baseline {
+                stage3,
+                ..Stage4Baseline::default()
+            }),
+            Err(stage3_err) => Err(format!(
+                "配置既不是合法 Stage 4 基线（{stage4_err}），也不是合法 Stage 3 基线（{stage3_err}）"
+            )),
+        },
+    }
 }
 
 #[tauri::command]
@@ -114,6 +133,7 @@ async fn launch_info(state: State<'_, AppState>) -> Result<Value, String> {
         "config_path": state.config_path,
         "ui": state.ui,
         "stage3": state.stage3,
+        "observation": state.observation,
         "browser_only": false,
     }))
 }
@@ -151,9 +171,17 @@ async fn submit(state: State<'_, AppState>, envelope: Value) -> Result<Value, St
     Ok(serde_json::to_value(engine.submit(parsed)).unwrap_or(Value::Null))
 }
 
+/// 只读 JSON 查询的返回标签：诊断查询与 Stage 3 面板共用 `Json` 通道。
+fn tag_of_json(value: &Value) -> &'static str {
+    if value.get("full_state_hash").is_some() {
+        "diagnostics"
+    } else {
+        "stage3"
+    }
+}
+
 #[tauri::command]
-async fn query(state: State<'_, AppState>, request: Value) -> Result<Value, String> {
-    let kind = request.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+async fn query(state: State<'_, AppState>, request: Value) -> Result<Value, String> {    let kind = request.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     let parsed = match kind {
         "individual" => {
             let id = request.get("id").and_then(|v| v.as_str()).unwrap_or("");
@@ -219,6 +247,17 @@ async fn query(state: State<'_, AppState>, request: Value) -> Result<Value, Stri
                 .and_then(|v| v.as_u64())
                 .map(|v| v as u32),
         },
+        "possession" => Query::Possession {
+            id: request
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            limit: request
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize),
+        },
+        "diagnostics" => Query::Diagnostics,
         "layer" => {
             let id = request
                 .get("id")
@@ -251,7 +290,10 @@ async fn query(state: State<'_, AppState>, request: Value) -> Result<Value, Stri
             ("layer_catalogue", serde_json::to_value(v).unwrap_or(Value::Null))
         }
         QueryResponse::Layer(_) => ("layer", Value::Null),
-        QueryResponse::Json(v) => ("stage3", v),
+        QueryResponse::Possession(v) => {
+            ("possession", serde_json::to_value(v).unwrap_or(Value::Null))
+        }
+        QueryResponse::Json(v) => (tag_of_json(&v), v),
         QueryResponse::Error { message } => ("error", json!({ "message": message })),
     };
     Ok(json!({ "kind": tag, "value": value, "meta": meta }))
@@ -356,7 +398,7 @@ fn main() {
         }
     };
 
-    let mut cfg = RuntimeConfig::from_stage3_baseline(&baseline);
+    let mut cfg = RuntimeConfig::from_stage4_baseline(&baseline);
     let (world, snapshot_loaded) = match &args.snapshot {
         Some(path) => match cv_world::snapshot::load_snapshot(path) {
             Ok((world, _meta)) => {
@@ -368,7 +410,7 @@ fn main() {
                 std::process::exit(2);
             }
         },
-        None => match RuntimeConfig::build_world_stage3(&baseline, args.seed, args.population) {
+        None => match RuntimeConfig::build_world_stage4(&baseline, args.seed, args.population) {
             Ok(world) => (world, None),
             Err(err) => {
                 eprintln!("构建世界失败: {err}");
@@ -403,40 +445,53 @@ fn main() {
         config_path: config_path.display().to_string(),
         evidence: args.evidence,
         ui: json!({
-            "refresh_hz": baseline.stage2.ui.refresh_hz,
-            "layer_refresh_hz": baseline.stage2.ui.layer_refresh_hz,
-            "initial_zoom": baseline.stage2.ui.initial_zoom.as_str(),
-            "event_page_size": baseline.stage2.ui.event_page_size,
+            "refresh_hz": baseline.stage3.stage2.ui.refresh_hz,
+            "layer_refresh_hz": baseline.stage3.stage2.ui.layer_refresh_hz,
+            "initial_zoom": baseline.stage3.stage2.ui.initial_zoom.as_str(),
+            "event_page_size": baseline.stage3.stage2.ui.event_page_size,
             "zoom": {
-                "global_cells": baseline.stage2.ui.zoom.global_cells,
-                "region_cells": baseline.stage2.ui.zoom.region_cells,
-                "habitat_cells": baseline.stage2.ui.zoom.habitat_cells,
-                "organism_perception_factor": baseline.stage2.ui.zoom.organism_perception_factor,
+                "global_cells": baseline.stage3.stage2.ui.zoom.global_cells,
+                "region_cells": baseline.stage3.stage2.ui.zoom.region_cells,
+                "habitat_cells": baseline.stage3.stage2.ui.zoom.habitat_cells,
+                "organism_perception_factor": baseline.stage3.stage2.ui.zoom.organism_perception_factor,
             },
         }),
         stage3: json!({
-            "dynamic_environment": baseline.dynamic_environment,
-            "diel": baseline.diel,
-            "season": baseline.season,
-            "weather": baseline.weather,
-            "water": baseline.water,
-            "behavior": baseline.behavior,
+            "dynamic_environment": baseline.stage3.dynamic_environment,
+            "diel": baseline.stage3.diel,
+            "season": baseline.stage3.season,
+            "weather": baseline.stage3.weather,
+            "water": baseline.stage3.water,
+            "behavior": baseline.stage3.behavior,
             "reproduction_r1": {
-                "window_ticks": baseline.reproduction_r1.window_ticks,
-                "min_sample_size": baseline.reproduction_r1.min_sample_size,
+                "window_ticks": baseline.stage3.reproduction_r1.window_ticks,
+                "min_sample_size": baseline.stage3.reproduction_r1.min_sample_size,
             },
-            "dev_mode": baseline.dev_mode,
-            "disaster": baseline.disaster,
+            "dev_mode": baseline.stage3.dev_mode,
+            "disaster": baseline.stage3.disaster,
             "broadcast": {
-                "max_items": baseline.broadcast.max_items,
-                "population_crash_drop_ratio": baseline.broadcast.population_crash_drop_ratio,
-                "recovery_ratio": baseline.broadcast.recovery_ratio,
+                "max_items": baseline.stage3.broadcast.max_items,
+                "population_crash_drop_ratio": baseline.stage3.broadcast.population_crash_drop_ratio,
+                "recovery_ratio": baseline.stage3.broadcast.recovery_ratio,
             },
             "contour": {
-                "interval": baseline.contour.interval,
-                "major_multiple": baseline.contour.major_multiple,
-                "min_zoom": baseline.contour.min_zoom,
+                "interval": baseline.stage3.contour.interval,
+                "major_multiple": baseline.stage3.contour.major_multiple,
+                "min_zoom": baseline.stage3.contour.min_zoom,
             },
+        }),
+        observation: json!({
+            "possession": {
+                "enabled": baseline.possession.enabled,
+                "evidence_capacity": baseline.possession.evidence_capacity,
+                "max_observed": baseline.possession.max_observed,
+            },
+            "auto_slowdown": baseline.observation.auto_slowdown,
+            "slowdown_speed": baseline.observation.slowdown_speed,
+            "slowdown_warn_speed": baseline.observation.slowdown_warn_speed,
+            "follow_camera": baseline.observation.follow_camera,
+            "query_interval_ms": baseline.observation.query_interval_ms,
+            "history_limit": baseline.observation.history_limit,
         }),
     };
 

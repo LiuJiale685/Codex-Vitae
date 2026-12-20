@@ -1,0 +1,186 @@
+{
+  "stage": "stage-4",
+  "sim_version": "0.3.0-stage3",
+  "schema_version": 3,
+  "snapshot_format_version": 5,
+  "seed": 12345,
+  "tick": 1200,
+  "alive": 276,
+  "possession": {
+    "target": "6940328500754645157",
+    "status": "ok",
+    "note": "证据来自引擎记录；意图不一定有执行器（见 executor_note）",
+    "observation": {
+      "behavior_enabled": true,
+      "evidence_records": 40,
+      "capacity": 512,
+      "dropped": 0,
+      "coverage": "complete",
+      "last_decision_tick": 1197,
+      "executor": "consumer_feed_movement"
+    },
+    "subject": {
+      "id": "6940328500754645157",
+      "name": "河漫·青苔 1090",
+      "alive": true,
+      "trophic_mode": "consumer",
+      "position": [
+        334.6813660126934,
+        745.5922383126882
+      ],
+      "perception_sbl": 8.0,
+      "perception_cells": 0.8,
+      "energy_reserve": 3.766296973844564,
+      "water_store": 1.2116359137764867,
+      "health": 1.0
+    },
+    "current": {
+      "tick": 1197,
+      "organism_id": "6940328500754645157",
+      "intent": "feed",
+      "target_kind": "entity",
+      "target_cell": null,
+      "target_entity": "6940328500754645052",
+      "reason": "held_by_hysteresis",
+      "candidate_reason": "immature",
+      "inputs": {
+        "energy_reserve": 3.7556930634211,
+        "water_store": 1.2111068239920455,
+        "health": 1.0,
+        "maintenance_e": 0.02295605995168294,
+        "age_ticks": 1197,
+        "maturity_ticks": 2880,
+        "sexual_reproduction": false,
+        "motile": true,
+        "thermal_factor": 0.7971097930997602,
+        "cell": 9505,
+        "environment_ok": true,
+        "perception_sbl": 8.0
+      },
+      "score": {
+        "need": 1.0,
+        "gain": 1.0,
+        "distance": 0.0,
+        "env_penalty": 0.20289020690023984,
+        "risk": null,
+        "total": 1.5391329379299281,
+        "risk_note": "weight_risk 当前未接入评分（Stage 3 遗留）；risk=null 不是 0"
+      },
+      "candidate_score": {
+        "need": 0.1,
+        "gain": 0.0,
+        "distance": 0.0,
+        "env_penalty": 0.20289020690023984,
+        "risk": null,
+        "total": 0.03913293792992806,
+        "risk_note": "weight_risk 当前未接入评分（Stage 3 遗留）；risk=null 不是 0"
+      },
+      "last_failure": null,
+      "cooldown_until_tick": 0,
+      "consecutive_failures": 0,
+      "decision_tick": 1197,
+      "locked_until_tick": 1212,
+      "executor": "consumer_feed_movement",
+      "executor_note": "消费者 Feed 意图：移动阶段会朝锁定目标移动"
+    },
+    "target_resolution": {
+      "target_kind": "entity",
+      "target_cell": null,
+      "target_entity": "6940328500754645052",
+      "position": [
+        334.6813660126934,
+        745.5922383126882
+      ],
+      "distance_sbl": 0.0,
+      "within_perception": true,
+      "target_state": "alive"
+    },
+    "failure_classes": [
+      {
+        "class": "no_target",
+        "supported": true,
+        "count_in_buffer": 0,
+        "note": "当前行为路径可产生"
+      },
+      {
+        "class": "out_of_perception",
+        "supported": false,
+        "count_in_buffer": 0,
+        "note": "当前行为路径不产生该类（0 不代表未发生）"
+      },
+      {
+        "class": "unreachable",
+        "supported": false,
+        "count_in_buffer": 0,
+        "note": "当前行为路径不产生该类（0 不代表未发生）"
+      },
+      {
+        "class": "resource_insufficient",
+        "supported": true,
+        "count_in_buffer": 0,
+        "note": "当前行为路径可产生"
+      },
+      {
+        "class": "capability_insufficient",
+        "supported": true,
+        "count_in_buffer": 0,
+        "note": "当前行为路径可产生"
+      },
+      {
+        "class": "environment_unsuitable",
+        "supported": true,
+        "count_in_buffer": 0,
+        "note": "当前行为路径可产生"
+      },
+      {
+        "class": "energy_insufficient",
+        "supported": true,
+        "count_in_buffer": 0,
+        "note": "当前行为路径可产生"
+      },
+      {
+        "class": "arbitration_failed",
+        "supported": false,
+        "count_in_buffer": 0,
+        "note": "当前行为路径不产生该类（0 不代表未发生）"
+      },
+      {
+        "class": "cooldown",
+        "supported": true,
+        "count_in_buffer": 0,
+        "note": "当前行为路径可产生"
+      }
+    ],
+    "history_len": 40,
+    "intent_histogram": {
+      "feed": 40
+    },
+    "reason_histogram": {
+      "held_by_hysteresis": 40
+    },
+    "candidate_reason_histogram": {
+      "immature": 40
+    }
+  },
+  "read_only": {
+    "hash_equal": true,
+    "events_equal": true,
+    "watched_evidence_records": 20,
+    "tick": 300
+  },
+  "advance_chunking": {
+    "ticks": 200,
+    "hash_equal": true
+  },
+  "snapshot_resume": {
+    "format_version": 5,
+    "migrated_from": null,
+    "hash_equal": true,
+    "buffer_equal": true,
+    "tick": 200
+  },
+  "query_cost": {
+    "iterations": 1000,
+    "average_ms": 0.1253882
+  }
+}

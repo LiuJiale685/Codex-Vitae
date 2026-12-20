@@ -7,12 +7,13 @@
 //! - 失败分 9 类并进入指数退避冷却；普通失败只计数，不写事件；
 //! - 所有随机性都不使用：决策完全由状态与参数决定，因此可复现。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::env::EnvironmentField;
 use crate::life::{Population, thermal_factor};
+use crate::possession::EvidenceBuffer;
 use crate::spatial::SpatialHash;
 use cv_core::{OrganismId, TrophicMode};
 
@@ -227,6 +228,236 @@ impl BehaviorState {
     }
 }
 
+/// 决策原因：由引擎既有分支直接给出，仅用于只读观察证据，不参与决策打分。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionReason {
+    /// 本 Tick 发生了意图/目标切换。
+    Switched,
+    /// 新候选未超过迟滞阈值，保持原目标。
+    HeldByHysteresis,
+    /// 能量充足且无繁殖路径（消费者）。
+    Sated,
+    /// 尚未成熟。
+    Immature,
+    /// 可繁殖但感知内没有配偶。
+    NoMate,
+    /// 已锁定配偶目标。
+    SeekMateFound,
+    /// 生产者健康，执行常规固碳意图。
+    ProducerHealthy,
+    /// 生产者健康度低，意图休息。
+    ProducerUnhealthy,
+    /// 分解者常规取食意图。
+    DecomposerRoutine,
+    /// 体水不足，意图饮水。
+    DrinkLowWater,
+    /// 能量低于阈值，寻找食物。
+    EnergyLowFeed,
+    NoTarget,
+    OutOfPerception,
+    Unreachable,
+    ResourceInsufficient,
+    CapabilityInsufficient,
+    EnvironmentUnsuitable,
+    EnergyInsufficient,
+    ArbitrationFailed,
+    Cooldown,
+}
+
+impl DecisionReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DecisionReason::Switched => "switched",
+            DecisionReason::HeldByHysteresis => "held_by_hysteresis",
+            DecisionReason::Sated => "sated",
+            DecisionReason::Immature => "immature",
+            DecisionReason::NoMate => "no_mate",
+            DecisionReason::SeekMateFound => "seek_mate_found",
+            DecisionReason::ProducerHealthy => "producer_healthy",
+            DecisionReason::ProducerUnhealthy => "producer_unhealthy",
+            DecisionReason::DecomposerRoutine => "decomposer_routine",
+            DecisionReason::DrinkLowWater => "drink_low_water",
+            DecisionReason::EnergyLowFeed => "energy_low_feed",
+            DecisionReason::NoTarget => "no_target",
+            DecisionReason::OutOfPerception => "out_of_perception",
+            DecisionReason::Unreachable => "unreachable",
+            DecisionReason::ResourceInsufficient => "resource_insufficient",
+            DecisionReason::CapabilityInsufficient => "capability_insufficient",
+            DecisionReason::EnvironmentUnsuitable => "environment_unsuitable",
+            DecisionReason::EnergyInsufficient => "energy_insufficient",
+            DecisionReason::ArbitrationFailed => "arbitration_failed",
+            DecisionReason::Cooldown => "cooldown",
+        }
+    }
+
+    pub fn from_failure(failure: BehaviorFailure) -> Self {
+        match failure {
+            BehaviorFailure::NoTarget => DecisionReason::NoTarget,
+            BehaviorFailure::OutOfPerception => DecisionReason::OutOfPerception,
+            BehaviorFailure::Unreachable => DecisionReason::Unreachable,
+            BehaviorFailure::ResourceInsufficient => DecisionReason::ResourceInsufficient,
+            BehaviorFailure::CapabilityInsufficient => DecisionReason::CapabilityInsufficient,
+            BehaviorFailure::EnvironmentUnsuitable => DecisionReason::EnvironmentUnsuitable,
+            BehaviorFailure::EnergyInsufficient => DecisionReason::EnergyInsufficient,
+            BehaviorFailure::ArbitrationFailed => DecisionReason::ArbitrationFailed,
+            BehaviorFailure::Cooldown => DecisionReason::Cooldown,
+        }
+    }
+}
+
+/// 意图执行器：说明“这条意图当前是否真的会被执行”。
+///
+/// Stage 3 只有消费者移动/摄食读取 `Feed` 目标；生产者与分解者的意图
+/// 目前没有执行器消费。证据必须如实标注，不能暗示个体在按意图行动。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntentExecutor {
+    /// 消费者 `Feed` 意图：移动阶段会朝锁定目标移动。
+    ConsumerFeedMovement,
+    /// 消费者其它意图（Drink/Rest/SeekMate 等）：当前无执行器消费。
+    ConsumerNotWired,
+    /// 生产者意图：当前无执行器消费。
+    ProducerNotWired,
+    /// 分解者意图：当前无执行器消费。
+    DecomposerNotWired,
+}
+
+impl IntentExecutor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IntentExecutor::ConsumerFeedMovement => "consumer_feed_movement",
+            IntentExecutor::ConsumerNotWired => "consumer_not_wired",
+            IntentExecutor::ProducerNotWired => "producer_not_wired",
+            IntentExecutor::DecomposerNotWired => "decomposer_not_wired",
+        }
+    }
+}
+
+/// 决策输入快照（决策当时，由引擎写入）。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DecisionInputs {
+    pub energy_reserve: f64,
+    pub water_store: f64,
+    pub health: f64,
+    pub maintenance_e: f64,
+    pub age_ticks: u64,
+    pub maturity_ticks: u64,
+    pub sexual_reproduction: bool,
+    pub motile: bool,
+    /// 当前格温度适宜系数（`thermal_factor`）。
+    pub thermal_factor: f64,
+    pub cell: Option<u32>,
+    /// 当前格是否满足行为前置条件（温度适宜且可映射到格）。
+    pub environment_ok: bool,
+    pub perception_sbl: f64,
+}
+
+impl Default for DecisionInputs {
+    fn default() -> Self {
+        Self {
+            energy_reserve: 0.0,
+            water_store: 0.0,
+            health: 0.0,
+            maintenance_e: 0.0,
+            age_ticks: 0,
+            maturity_ticks: 0,
+            sexual_reproduction: false,
+            motile: false,
+            thermal_factor: 0.0,
+            cell: None,
+            environment_ok: false,
+            perception_sbl: 0.0,
+        }
+    }
+}
+
+impl DecisionInputs {
+    fn of(organism: &crate::life::Organism, env: &EnvironmentField) -> Self {
+        let cell = env.cell_of_world(organism.x, organism.y);
+        let thermal = cell
+            .map(|c| thermal_factor(&organism.genome, env.ambient_temperature_at(c)))
+            .unwrap_or(0.0);
+        Self {
+            energy_reserve: organism.energy_reserve,
+            water_store: organism.water_store,
+            health: organism.health,
+            maintenance_e: organism.phenotype.maintenance_e,
+            age_ticks: organism.age_ticks,
+            maturity_ticks: organism.maturity_ticks,
+            sexual_reproduction: organism.genome.modules.sexual_reproduction,
+            motile: organism.genome.modules.motile,
+            thermal_factor: thermal,
+            cell: cell.map(|c| c as u32),
+            environment_ok: cell.is_some() && thermal > 0.0,
+            perception_sbl: organism.genome.core_traits.perception_range.max(0.0),
+        }
+    }
+}
+
+/// 评分分解（未加权分项 + 加权总分）。
+///
+/// `risk` 固定为 `None`：`weight_risk` 参数存在但评分公式尚未接入风险项
+/// （Stage 3 遗留，见 `docs/stage-4-open-issues.md`）。证据不得伪造风险分。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub struct ScoreBreakdown {
+    pub need: f64,
+    pub gain: f64,
+    pub distance: f64,
+    pub env_penalty: f64,
+    pub risk: Option<f64>,
+    pub total: f64,
+}
+
+/// 单次决策的只读证据。只在附身对象上采样，不影响模拟。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecisionEvidence {
+    pub tick: u64,
+    pub organism_id: u64,
+    pub intent: Intent,
+    pub target: TargetRef,
+    /// 本 Tick 的决策结果：切换、迟滞保持，或失败/冷却原因。
+    pub reason: DecisionReason,
+    /// 本 Tick 新候选由 `choose_candidate` 分支给出的原因（失败/冷却路径为 None）。
+    ///
+    /// `reason=held_by_hysteresis` 时，这个字段解释“候选本来想做什么”，
+    /// 例如 `sated` / `immature` / `no_mate`，避免把“保持原目标”误读成“没有决策”。
+    pub candidate_reason: Option<DecisionReason>,
+    pub inputs: DecisionInputs,
+    /// 当前生效意图/目标的评分（未切换时即“保持原目标”的分数）。
+    pub score: Option<ScoreBreakdown>,
+    /// 本 Tick 新候选的评分（未切换时用于解释“为什么没换”）。
+    pub candidate_score: Option<ScoreBreakdown>,
+    pub last_failure: Option<BehaviorFailure>,
+    pub cooldown_until_tick: u64,
+    pub consecutive_failures: u16,
+    pub decision_tick: u64,
+    pub locked_until_tick: u64,
+    pub executor: IntentExecutor,
+}
+
+impl Default for DecisionEvidence {
+    fn default() -> Self {
+        Self {
+            tick: 0,
+            organism_id: 0,
+            intent: Intent::Idle,
+            target: TargetRef::None,
+            reason: DecisionReason::Sated,
+            candidate_reason: None,
+            inputs: DecisionInputs::default(),
+            score: None,
+            candidate_score: None,
+            last_failure: None,
+            cooldown_until_tick: 0,
+            consecutive_failures: 0,
+            decision_tick: 0,
+            locked_until_tick: 0,
+            executor: IntentExecutor::ConsumerNotWired,
+        }
+    }
+}
+
 fn intent_code(i: Intent) -> u8 {
     match i {
         Intent::Forage => 0,
@@ -349,6 +580,10 @@ pub struct BehaviorTickStats {
 }
 
 /// 执行行为规划。只读写 `Organism.behavior`，不结算任何物质/能量。
+///
+/// `observed` / `evidence` 是 Stage 4 的只读观察通道：只对附身对象采样证据，
+/// 普通个体走原路径（零额外分配），因此不改变任何决策与账本。
+#[allow(clippy::too_many_arguments)]
 pub fn plan_behaviors(
     population: &mut Population,
     spatial: &SpatialHash,
@@ -356,6 +591,8 @@ pub fn plan_behaviors(
     params: &BehaviorParams,
     tick: u64,
     window: &mut BehaviorWindow,
+    observed: &BTreeSet<u64>,
+    evidence: &mut BTreeMap<u64, EvidenceBuffer>,
 ) -> BehaviorTickStats {
     let mut stats = BehaviorTickStats::default();
     if !params.enabled {
@@ -384,6 +621,19 @@ pub fn plan_behaviors(
             window.cooldown_hits += 1;
             stats.failures += 1;
             stats.cooldown_hits += 1;
+            if observed.contains(&id.raw()) {
+                record_evidence(
+                    evidence,
+                    id.raw(),
+                    organism,
+                    tick,
+                    DecisionReason::Cooldown,
+                    None,
+                    None,
+                    None,
+                    env,
+                );
+            }
             continue;
         }
 
@@ -391,7 +641,7 @@ pub fn plan_behaviors(
         stats.decisions += 1;
 
         let candidate = choose_candidate(organism, population, spatial, env);
-        let (intent, target) = match candidate {
+        let (intent, target, candidate_reason) = match candidate {
             Ok(v) => v,
             Err(failure) => {
                 apply_failure(
@@ -402,6 +652,21 @@ pub fn plan_behaviors(
                     window,
                     &mut stats,
                 );
+                if observed.contains(&id.raw()) {
+                    if let Some(o) = population.get(id) {
+                        record_evidence(
+                            evidence,
+                            id.raw(),
+                            o,
+                            tick,
+                            DecisionReason::from_failure(failure),
+                            None,
+                            None,
+                            None,
+                            env,
+                        );
+                    }
+                }
                 continue;
             }
         };
@@ -409,8 +674,8 @@ pub fn plan_behaviors(
         // 迟滞：当前目标仍有效且新候选优势不足时保持不动。
         let current_valid = organism.behavior.target != TargetRef::None
             && target_valid(organism, population, spatial, env);
-        let new_score = score(organism, spatial, env, params, intent, target);
-        let old_score = score(
+        let new_breakdown = score_breakdown(organism, spatial, env, params, intent, target);
+        let old_breakdown = score_breakdown(
             organism,
             spatial,
             env,
@@ -418,7 +683,8 @@ pub fn plan_behaviors(
             organism.behavior.intent,
             organism.behavior.target,
         );
-        let switch = !current_valid || new_score > old_score + params.hysteresis_margin;
+        let switch =
+            !current_valid || new_breakdown.total > old_breakdown.total + params.hysteresis_margin;
         let switched_to_target = switch && organism.behavior.target != TargetRef::None;
         if let Some(o) = population.get_mut(id) {
             if switch {
@@ -437,9 +703,86 @@ pub fn plan_behaviors(
             window.switches += 1;
             stats.switches += 1;
         }
+        if observed.contains(&id.raw()) {
+            if let Some(o) = population.get(id) {
+                let reason = if switch {
+                    DecisionReason::Switched
+                } else {
+                    DecisionReason::HeldByHysteresis
+                };
+                let breakdown = score_breakdown(
+                    o,
+                    spatial,
+                    env,
+                    params,
+                    o.behavior.intent,
+                    o.behavior.target,
+                );
+                record_evidence(
+                    evidence,
+                    id.raw(),
+                    o,
+                    tick,
+                    reason,
+                    Some(candidate_reason),
+                    Some(breakdown),
+                    Some(new_breakdown),
+                    env,
+                );
+            }
+        }
     }
     stats
 }
+
+/// 写入一条附身证据；仅在缓冲已存在时写入（附身注册表负责创建）。
+fn record_evidence(
+    evidence: &mut BTreeMap<u64, EvidenceBuffer>,
+    raw: u64,
+    organism: &crate::life::Organism,
+    tick: u64,
+    reason: DecisionReason,
+    candidate_reason: Option<DecisionReason>,
+    score: Option<ScoreBreakdown>,
+    candidate_score: Option<ScoreBreakdown>,
+    env: &EnvironmentField,
+) {
+    let Some(buffer) = evidence.get_mut(&raw) else {
+        return;
+    };
+    buffer.push(DecisionEvidence {
+        tick,
+        organism_id: raw,
+        intent: organism.behavior.intent,
+        target: organism.behavior.target,
+        reason,
+        candidate_reason,
+        inputs: DecisionInputs::of(organism, env),
+        score,
+        candidate_score,
+        last_failure: organism.behavior.last_failure,
+        cooldown_until_tick: organism.behavior.cooldown_until_tick,
+        consecutive_failures: organism.behavior.consecutive_failures,
+        decision_tick: organism.behavior.decision_tick,
+        locked_until_tick: organism.behavior.locked_until_tick,
+        executor: executor_of(organism, organism.behavior.intent),
+    });
+}
+
+fn executor_of(organism: &crate::life::Organism, intent: Intent) -> IntentExecutor {
+    match organism.trophic_mode() {
+        TrophicMode::Producer => IntentExecutor::ProducerNotWired,
+        TrophicMode::Decomposer => IntentExecutor::DecomposerNotWired,
+        TrophicMode::Consumer => {
+            if intent == Intent::Feed && organism.genome.modules.motile {
+                IntentExecutor::ConsumerFeedMovement
+            } else {
+                IntentExecutor::ConsumerNotWired
+            }
+        }
+    }
+}
+
 
 fn apply_failure(
     organism: Option<&mut crate::life::Organism>,
@@ -495,14 +838,15 @@ fn distance(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     ((ax - bx).powi(2) + (ay - by).powi(2)).sqrt()
 }
 
-fn score(
+/// 评分分解：决策与证据使用同一套算术（证据取 `.total` 做切换比较）。
+fn score_breakdown(
     organism: &crate::life::Organism,
     spatial: &SpatialHash,
     env: &EnvironmentField,
     params: &BehaviorParams,
     intent: Intent,
     target: TargetRef,
-) -> f64 {
+) -> ScoreBreakdown {
     let need = match intent {
         Intent::Feed | Intent::Drink => 1.0,
         Intent::SeekMate => 0.6,
@@ -525,9 +869,18 @@ fn score(
         Some(cell) => 1.0 - thermal_factor(&organism.genome, env.ambient_temperature_at(cell)),
         None => 1.0,
     };
-    params.weight_need * need + params.weight_gain * gain
+    let total = params.weight_need * need + params.weight_gain * gain
         - params.weight_distance * dist
-        - params.weight_env * env_penalty
+        - params.weight_env * env_penalty;
+    ScoreBreakdown {
+        need,
+        gain,
+        distance: dist,
+        env_penalty,
+        // `weight_risk` 尚未接入评分（Stage 3 遗留）：证据如实标 None。
+        risk: None,
+        total,
+    }
 }
 
 fn population_distance(organism: &crate::life::Organism, spatial: &SpatialHash, raw: u64) -> f64 {
@@ -559,7 +912,7 @@ fn choose_candidate(
     population: &Population,
     spatial: &SpatialHash,
     env: &EnvironmentField,
-) -> Result<(Intent, TargetRef), BehaviorFailure> {
+) -> Result<(Intent, TargetRef, DecisionReason), BehaviorFailure> {
     let perception = organism.genome.core_traits.perception_range.max(0.0);
     let cell = env
         .cell_of_world(organism.x, organism.y)
@@ -574,15 +927,27 @@ fn choose_candidate(
     match organism.trophic_mode() {
         TrophicMode::Producer => {
             if organism.health < 0.5 {
-                Ok((Intent::Rest, TargetRef::None))
+                Ok((Intent::Rest, TargetRef::None, DecisionReason::ProducerUnhealthy))
             } else {
-                Ok((Intent::Forage, TargetRef::Cell(cell as u32)))
+                Ok((
+                    Intent::Forage,
+                    TargetRef::Cell(cell as u32),
+                    DecisionReason::ProducerHealthy,
+                ))
             }
         }
-        TrophicMode::Decomposer => Ok((Intent::Forage, TargetRef::Cell(cell as u32))),
+        TrophicMode::Decomposer => Ok((
+            Intent::Forage,
+            TargetRef::Cell(cell as u32),
+            DecisionReason::DecomposerRoutine,
+        )),
         TrophicMode::Consumer => {
             if organism.water_store <= 0.0 {
-                return Ok((Intent::Drink, TargetRef::Cell(cell as u32)));
+                return Ok((
+                    Intent::Drink,
+                    TargetRef::Cell(cell as u32),
+                    DecisionReason::DrinkLowWater,
+                ));
             }
             if organism.energy_reserve < organism.phenotype.maintenance_e * 2.0 {
                 if !organism.genome.modules.motile {
@@ -601,7 +966,11 @@ fn choose_candidate(
                         .unwrap_or(false)
                 });
                 match target {
-                    Some(t) => Ok((Intent::Feed, TargetRef::Entity(t.id.raw()))),
+                    Some(t) => Ok((
+                        Intent::Feed,
+                        TargetRef::Entity(t.id.raw()),
+                        DecisionReason::EnergyLowFeed,
+                    )),
                     None => Err(BehaviorFailure::NoTarget),
                 }
             } else if organism.age_ticks >= organism.maturity_ticks
@@ -620,11 +989,17 @@ fn choose_candidate(
                             .unwrap_or(false)
                     });
                 match mate {
-                    Some(m) => Ok((Intent::SeekMate, TargetRef::Entity(m.id.raw()))),
-                    None => Ok((Intent::Rest, TargetRef::None)),
+                    Some(m) => Ok((
+                        Intent::SeekMate,
+                        TargetRef::Entity(m.id.raw()),
+                        DecisionReason::SeekMateFound,
+                    )),
+                    None => Ok((Intent::Rest, TargetRef::None, DecisionReason::NoMate)),
                 }
+            } else if organism.age_ticks < organism.maturity_ticks {
+                Ok((Intent::Rest, TargetRef::None, DecisionReason::Immature))
             } else {
-                Ok((Intent::Rest, TargetRef::None))
+                Ok((Intent::Rest, TargetRef::None, DecisionReason::Sated))
             }
         }
     }

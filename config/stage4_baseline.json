@@ -1,0 +1,315 @@
+{
+  "sim_version": "0.3.0-stage3",
+  "schema_version": 3,
+  "generation_version": 1,
+  "dynamic_environment": true,
+
+  "world": {
+    "seed": 12345,
+    "map_width": 128,
+    "map_height": 128,
+    "sbl_per_cell": 10.0,
+    "minutes_per_tick": 1,
+    "ticks_per_sim_day": 1440
+  },
+
+  "generation": {
+    "land_ratio": 0.45,
+    "relief_scale": 1.0,
+    "landmass_style": "continental",
+    "river_accumulation_threshold": 24.0,
+    "lake_min_area_cells": 6,
+    "noise_octaves": 6
+  },
+
+  "run_control": {
+    "speed_multiplier": 1.0,
+    "paused": false
+  },
+
+  "genome": {
+    "pending_calibration": true,
+    "note": "GEN-007/008/010/011 无校准实验，下列为原型探索值，报告中必须原样标注",
+    "thermal_optimum": 1.0,
+    "thermal_tolerance": 0.35,
+    "mutation_rate": 0.01,
+    "mutation_sigma": 0.05,
+    "mutation_enabled": true,
+    "mutation_clamp": {
+      "body_scale": [0.5, 3.0],
+      "maintenance_rate": [0.5, 2.0],
+      "activity_power": [0.5, 2.0],
+      "movement_efficiency": [0.5, 1.5],
+      "perception_range": [1.0, 20.0],
+      "water_retention": [0.0, 1.0],
+      "thermal_optimum": [0.0, 2.0],
+      "thermal_tolerance": [0.05, 1.0],
+      "reproductive_investment": [0.05, 0.5]
+    }
+  },
+
+  "allometry": {
+    "pending_calibration": true,
+    "base_length": 10.0,
+    "mass_coefficient": 0.02,
+    "mass_exponent": 2.5,
+    "metabolic_coefficient": 0.015,
+    "metabolic_exponent": 0.75,
+    "movement_cost_factor": 1.0
+  },
+
+  "life_history": {
+    "maturity_age_days": 2.0,
+    "lifespan_days": 12.0,
+    "reproduction_interval_days": 1.0,
+    "offspring_count": 2
+  },
+
+  "population": {
+    "initial_count": 500,
+    "max_count": 5000,
+    "mix": {
+      "fast_producer": 0.40,
+      "hardy_producer": 0.15,
+      "small_consumer": 0.25,
+      "detritivore": 0.15,
+      "opportunist_consumer": 0.05
+    }
+  },
+
+  "ecology": {
+    "pending_calibration": true,
+    "stoichiometry": {
+      "n_per_c": 0.15,
+      "p_per_c": 0.02
+    },
+    "energy_density": {
+      "living_biomass": 50.0,
+      "detritus": 35.0
+    },
+    "environment_field": {
+      "base_temperature": 1.0,
+      "latitude_temperature_gradient": 0.6,
+      "elevation_lapse_rate": 0.4,
+      "base_light": 1.0,
+      "latitude_light_gradient": 0.5,
+      "moisture": {
+        "ocean": 1.0,
+        "lake": 0.9,
+        "river": 0.9,
+        "plains": 0.6,
+        "hills": 0.45,
+        "mountains": 0.3
+      }
+    },
+    "producer": {
+      "specific_fixation_per_tick": 0.01,
+      "min_water_factor": 0.05,
+      "light_half_saturation": 0.3
+    },
+    "consumer": {
+      "assimilation_efficiency": 0.6,
+      "reserve_share_of_digestive_loss": 0.5,
+      "max_prey_mass_fraction_per_tick": 0.25,
+      "min_prey_mass": 0.01
+    },
+    "decomposer": {
+      "assimilation_efficiency": 0.3,
+      "max_detritus_fraction_per_tick": 0.2,
+      "min_detritus_mass": 0.001
+    },
+    "reserve": {
+      "storage_efficiency": 0.8,
+      "starting_fraction_of_maintenance": 5.0,
+      "max_fraction_of_maintenance": 200.0
+    },
+    "mortality": {
+      "starvation_health_loss_per_tick": 0.05,
+      "health_recovery_per_tick": 0.02,
+      "min_viable_mass_fraction": 0.25,
+      "death_energy_dissipation_ratio": 1.0
+    },
+    "reproduction": {
+      "min_energy_reserve": 0.02,
+      "min_health": 0.5,
+      "offspring_energy_fraction": 0.35,
+      "offspring_mass_fraction": 0.35,
+      "sexual_partner_radius_sbl": 50.0
+    }
+  },
+
+  "safety_net": {
+    "enabled": true,
+    "c_deposition_per_tick": 0.05,
+    "n_deposition_per_tick": 0.0075,
+    "p_deposition_per_tick": 0.001,
+    "deposition_target": "detritus_pool_iterating_cells",
+    "note": "外部背景沉降，必须登记为外部通量；关闭后允许生态崩溃，系统不得暗中补资源"
+  },
+
+  "ledger": {
+    "relative_residual_threshold": 1e-06,
+    "epsilon": 1e-12,
+    "check_negative_pools_every_tick": true
+  },
+
+  "scheduler": {
+    "tick_phase_order": ["tick_begin", "environment", "life", "ecology", "tick_end"]
+  },
+
+  "ui": {
+    "refresh_hz": 10.0,
+    "layer_refresh_hz": 1.0,
+    "initial_zoom": "global",
+    "initial_paused": true,
+    "event_page_size": 50,
+    "stats_samples": 120,
+    "zoom": {
+      "global_cells": 128,
+      "region_cells": 32,
+      "habitat_cells": 12,
+      "organism_perception_factor": 2.0
+    }
+  },
+
+  "bridge": {
+    "density_bins": 8,
+    "layer_delta_max_ratio": 0.3,
+    "max_organisms_per_frame": 5000,
+    "event_query_limit": 200
+  },
+
+  "identity": {
+    "vocabulary_id": "cv-default-v1",
+    "name_digits": 4,
+    "max_name_len": 32,
+    "number_separator": " "
+  },
+
+  "pedigree": {
+    "default_generations": 3,
+    "page_size": 64,
+    "max_nodes": 256
+  },
+
+  "runtime": {
+    "max_ticks_per_batch": 600,
+    "tick_budget_ms": 40,
+    "command_queue_capacity": 256,
+    "snapshot_autosave_interval_ticks": 20000,
+    "stats_sample_interval_ticks": 60,
+    "publish_interval_ms": 100
+  },
+
+  "diel": {
+    "amplitude": 0.35,
+    "min_light": 0.05,
+    "curve_exponent": 1.5
+  },
+
+  "season": {
+    "days_per_year": 96,
+    "light_amplitude": 0.25,
+    "temperature_amplitude": 0.3,
+    "phase_lag": 0.6283185307179586
+  },
+
+  "weather": {
+    "update_interval_ticks": 60,
+    "region_cells": 8,
+    "transition_ticks": 60,
+    "advection_probability": 0.45,
+    "snow_temperature_threshold": -0.05,
+    "drought_temperature_threshold": 0.1
+  },
+
+  "water": {
+    "soil_capacity_per_cell": 100.0,
+    "initial_soil_fraction": 0.5,
+    "initial_vapor_per_region": 20000.0,
+    "evaporation_rate": 0.001,
+    "surface_evaporation_rate": 0.0005,
+    "infiltration_rate": 0.01,
+    "runoff_rate": 0.02,
+    "transpiration_rate": 0.00001,
+    "drinking_rate": 0.0001,
+    "max_precipitation_vapor_share": 0.01,
+    "region_cells": 8,
+    "boundary_exchange_per_region_tick": 0.0
+  },
+
+  "behavior": {
+    "enabled": true,
+    "decision_interval_ticks": 15,
+    "hysteresis_margin": 0.15,
+    "cooldown_base_ticks": 60,
+    "cooldown_max_ticks": 1920,
+    "weight_need": 1.0,
+    "weight_gain": 0.6,
+    "weight_distance": 0.4,
+    "weight_risk": 0.2,
+    "weight_env": 0.3,
+    "window_ticks": 1440,
+    "min_sample_size": 30
+  },
+
+  "reproduction_r1": {
+    "window_ticks": 1440,
+    "min_sample_size": 30
+  },
+
+  "dev_mode": {
+    "enabled": true,
+    "incubation_ticks": 4320,
+    "gestation_ticks": 2880,
+    "mode_switch_probability": 0.00001,
+    "egg_min_temperature": 0.2,
+    "egg_max_temperature": 1.8,
+    "egg_min_moisture": 0.15,
+    "gestation_extra_maintenance": 1.3,
+    "sexual_archetypes": ["ARCH-05"],
+    "viviparity_archetypes": ["ARCH-05"]
+  },
+
+  "disaster": {
+    "enabled": true,
+    "eval_interval_ticks": 120,
+    "min_duration_ticks": 720,
+    "precursor_ticks": 60,
+    "receding_ticks": 60,
+    "recovering_ticks": 60,
+    "max_active": 2,
+    "trigger_probability": 0.02,
+    "heatwave_temperature_offset": 0.35,
+    "coldwave_temperature_offset": -0.35,
+    "flood_moisture_offset": 0.35,
+    "wildfire_light_multiplier": 0.55,
+    "wildfire_burn_fraction": 0.05
+  },
+
+  "broadcast": {
+    "max_items": 512,
+    "population_crash_drop_ratio": 0.5,
+    "recovery_ratio": 0.25
+  },
+
+  "contour": {
+    "interval": 0.05,
+    "major_multiple": 5,
+    "min_zoom": "region"
+  },
+  "possession": {
+    "enabled": true,
+    "evidence_capacity": 512,
+    "max_observed": 1
+  },
+
+  "observation": {
+    "auto_slowdown": false,
+    "slowdown_speed": 10.0,
+    "slowdown_warn_speed": 10.0,
+    "follow_camera": true,
+    "query_interval_ms": 250,
+    "history_limit": 128
+  }
+}

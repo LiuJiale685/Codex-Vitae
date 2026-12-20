@@ -348,3 +348,19 @@ input {
   color: var(--bad);
   border-color: #4a2a28;
 }
+
+/* Stage 4：只读附身徽标（与实验/控制模式区分）。 */
+.badge {
+  display: inline-block;
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-size: 11px;
+  border: 1px solid #2f5f7a;
+  color: #9fd8f5;
+  background: #10202b;
+}
+
+#poss-banner.warn {
+  color: var(--warn);
+  border-color: #4a3a22;
+}

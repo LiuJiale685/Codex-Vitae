@@ -45,13 +45,17 @@ pub const SNAPSHOT_MAGIC: &[u8; 8] = b"CVITSNAP";
 /// （ADR-0025~0030）。v2/v3 档走注册迁移：缺失字段按 `serde(default)` 补默认值，
 /// 环境湿度由静态水分表派生，水量账本以「初值 = 当前」起步，因此迁移后残差从 0 开始。
 /// 迁移只补字段与版本，不重编号 ID、不改写亲子边与历史事件。
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 4;
+///
+/// v4 → v5：Stage 4 新增独立 `possession` 段（只读附身注册表 + 决策证据缓冲，
+/// ADR-0031/0032）。模拟语义未变，因此 `SIM_VERSION` / `SCHEMA_VERSION` 不递增；
+/// v2/v3/v4 档缺失该段时恢复为空注册表。
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 5;
 
 /// 仍然可读的最低容器版本（v1 缺少生态状态，明确拒绝）。
 pub const SNAPSHOT_MIN_READABLE_VERSION: u32 = 2;
 
-/// 允许走迁移的旧容器版本（v2 / v3）。列表之外的旧档一律拒绝。
-pub const SNAPSHOT_MIGRATABLE_VERSIONS: [u32; 2] = [2, 3];
+/// 允许走迁移的旧容器版本（v2 / v3 / v4）。列表之外的旧档一律拒绝。
+pub const SNAPSHOT_MIGRATABLE_VERSIONS: [u32; 3] = [2, 3, 4];
 
 /// 快照元信息（不写回世界，用于报告与校验）。
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +114,9 @@ pub fn snapshot_to_bytes(world: &World) -> Vec<u8> {
 
     // --- Stage 2 身份扩展（v3 新增）---
     write_identity_state(&mut w, world);
+
+    // --- Stage 4 只读附身（v5 新增）---
+    write_possession_state(&mut w, world);
 
     let payload = w.into_vec();
 
@@ -250,6 +257,13 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
         None
     };
 
+    // v5 新增：只读附身段。v2/v3/v4 档没有该段，按空注册表恢复。
+    let possession = if format_version >= 5 {
+        Some(read_possession_state(&mut p)?)
+    } else {
+        None
+    };
+
     if p.remaining() != 0 {
         return Err(format!("快照 payload 末尾有 {} 字节未消费", p.remaining()));
     }
@@ -261,6 +275,9 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
     world.restore_stage1(stage1)?;
     if let Some(identity) = identity {
         world.restore_identity(identity)?;
+    }
+    if let Some(possession) = possession {
+        world.restore_possession(possession)?;
     }
     world.rebuild_caches()?;
     // 旧档迁移完成后，世界以当前版本运行：再次保存时写出当前 header，
@@ -785,6 +802,30 @@ fn read_identity_state(r: &mut BinaryReader<'_>) -> Result<crate::identity::Iden
         .map_err(|e| format!("身份扩展状态解析失败: {e}"))?;
     identity.rule.validate()?;
     Ok(identity)
+}
+
+// ----- Stage 4 只读附身段（v5）-----
+
+/// 附身段 schema 版本（与容器格式版本分开维护）。
+pub const POSSESSION_SCHEMA_VERSION: u32 = 1;
+
+fn write_possession_state(w: &mut BinaryWriter, world: &World) {
+    w.u32(POSSESSION_SCHEMA_VERSION);
+    let json = serde_json::to_string(world.possession()).expect("附身状态必须可序列化");
+    w.str(&json);
+}
+
+fn read_possession_state(
+    r: &mut BinaryReader<'_>,
+) -> Result<crate::possession::PossessionState, String> {
+    let version = r.u32().map_err(stringify_err)?;
+    if version != POSSESSION_SCHEMA_VERSION {
+        return Err(format!(
+            "不支持的附身 schema 版本 {version}，本构建支持 {POSSESSION_SCHEMA_VERSION}"
+        ));
+    }
+    let json = r.str().map_err(stringify_err)?;
+    serde_json::from_str(&json).map_err(|e| format!("附身状态解析失败: {e}"))
 }
 
 // ----- Genome -----
