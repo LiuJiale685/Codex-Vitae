@@ -35,6 +35,7 @@ use cv_world::world::WorldBuildOptions;
 use serde_json::Value;
 
 pub mod stage2;
+pub mod stage3;
 
 /// 从基线配置装配出的完整构建参数。
 #[derive(Debug, Clone, PartialEq)]

@@ -147,7 +147,11 @@ pub fn env_cell(world: &World, x: u32, y: u32) -> Option<EnvCellInfo> {
             "not_implemented（动态环境未启用）".to_string()
         },
         soil_water: env.soil_water_at(cell),
-        weather: format!("{}（强度 {:.2}）", weather_kind.as_str(), weather_intensity),
+        weather: if dynamic {
+            format!("{}（强度 {:.2}）", weather_kind.as_str(), weather_intensity)
+        } else {
+            "not_implemented（动态环境未启用）".to_string()
+        },
         available_n: env.available_n_at(cell),
         available_p: env.available_p_at(cell),
         detritus_c: env.detritus_c_at(cell),

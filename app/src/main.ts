@@ -29,6 +29,7 @@ interface LaunchInfo {
   snapshot_loaded: string | null;
   config_path: string;
   ui?: UiConfig;
+  stage3?: Json;
   browser_only: boolean;
 }
 
@@ -181,6 +182,9 @@ interface EnvCellDto {
   light: number;
   soil_moisture: number;
   humidity_status: string;
+  air_humidity?: number | null;
+  soil_water?: number;
+  weather?: string;
   available_n: number;
   available_p: number;
   detritus_c: number;
@@ -249,6 +253,7 @@ const state = {
   envCell: null as EnvCellDto | null,
   activeLayer: "terrain",
   activeDensity: "producer_density",
+  contourVisible: false,
   zoom: "global" as "global" | "region" | "habitat" | "organism",
   eventPage: null as EventPage | null,
   pedigree: null as PedigreeView | null,
@@ -734,7 +739,9 @@ function renderEnvCell(info: EnvCellDto | null): void {
     ["温度(归一化)", info.temperature.toFixed(3)],
     ["光照", info.light.toFixed(3)],
     ["土壤水分", info.soil_moisture.toFixed(3)],
-    ["空气湿度", info.humidity_status],
+    ["土壤储水(WU)", (info.soil_water ?? 0).toFixed(2)],
+    ["空气湿度", info.air_humidity == null ? info.humidity_status : info.air_humidity.toFixed(3)],
+    ["天气", info.weather ?? "not_implemented（动态环境未启用）"],
     ["可利用 N", info.available_n.toFixed(3)],
     ["可利用 P", info.available_p.toFixed(3)],
     ["碎屑碳", info.detritus_c.toFixed(3)],
@@ -900,6 +907,83 @@ async function refreshSelection(): Promise<void> {
   }
 }
 
+/** Stage 3 面板：天气 / R1 漏斗 / 行为失败 / 播报（全部来自引擎只读查询）。 */
+async function refreshStage3(): Promise<void> {
+  try {
+    const [weather, funnel, behavior, broadcast] = await Promise.all([
+      query({ kind: "stage3", query: "weather" }),
+      query({ kind: "stage3", query: "funnel" }),
+      query({ kind: "stage3", query: "behavior" }),
+      query({ kind: "stage3", query: "broadcast" }),
+    ]);
+    const w = (weather.value ?? {}) as Json;
+    const regions = (w.regions ?? []) as Json[];
+    const counts: Record<string, number> = {};
+    for (const r of regions) {
+      const k = String(r.current ?? "unknown");
+      counts[k] = (counts[k] ?? 0) + 1;
+    }
+    $("stage3-label").textContent = w.enabled ? "动态环境已启用" : "动态环境未启用";
+    $("stage3-weather").innerHTML = Object.entries(counts)
+      .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${v} 区域</b>`)
+      .join("") || "<span>天气</span><b>not_implemented</b>";
+
+    const f = (funnel.value ?? {}) as Json;
+    const cur = (f.current ?? {}) as Json;
+    $("stage3-window").textContent = String(f.window_ticks ?? "—");
+    const ov = (cur.oviparity ?? {}) as Json;
+    const vi = (cur.viviparity ?? {}) as Json;
+    const failures = (cur.failures ?? {}) as Record<string, number>;
+    $("stage3-funnel").innerHTML = [
+      ["窗口", `${cur.window_start_tick ?? "—"} → ${cur.window_end_tick ?? "—"}`],
+      ["覆盖度", String(cur.coverage ?? "—")],
+      ["样本量", String(cur.sample_size ?? 0)],
+      ["接触/条件/接受", `${cur.contact ?? 0} / ${cur.eligible ?? 0} / ${cur.accepted ?? 0}`],
+      ["受精/出生/成熟再繁殖", `${cur.fertilized ?? 0} / ${cur.viable_offspring ?? 0} / ${cur.reproductive_offspring ?? 0}`],
+      ["卵生 产卵/孵化", `${ov.laid ?? 0} / ${ov.hatched ?? 0}`],
+      ["胎生 妊娠/分娩", `${vi.pregnancies ?? 0} / ${vi.delivered ?? 0}`],
+      ["外部种子（生产者）", String(cur.external_seed ?? 0)],
+      ["失败合计", String(Object.values(failures).reduce((a, b) => a + b, 0))],
+    ]
+      .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`)
+      .join("");
+
+    const beh = (behavior.value ?? {}) as Json;
+    const bw = (beh.current ?? {}) as Json;
+    const bf = (bw.failures ?? {}) as Record<string, number>;
+    const bRows: Array<[string, string]> = [
+      ["启用", beh.enabled ? "是" : "否"],
+      ["决策/切换", `${bw.samples ?? 0} / ${bw.switches ?? 0}`],
+      ["冷却命中", String(bw.cooldown_hits ?? 0)],
+    ];
+    for (const [k, v] of Object.entries(bf)) {
+      bRows.push([`失败·${k}`, String(v)]);
+    }
+    $("stage3-behavior").innerHTML = bRows
+      .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`)
+      .join("");
+
+    const b = (broadcast.value ?? {}) as Json;
+    const items = (b.items ?? []) as Json[];
+    $("stage3-broadcast").innerHTML = items.length
+      ? items
+          .slice(-8)
+          .reverse()
+          .map(
+            (i) =>
+              `<div class="event"><b>${escapeHtml(String(i.kind ?? ""))}</b> · ${escapeHtml(
+                String(i.phase ?? "")
+              )} · t${escapeHtml(String(i.tick ?? ""))}${
+                i.cell ? ` · 格 ${escapeHtml((i.cell as number[]).join(","))}` : ""
+              }</div>`
+          )
+          .join("")
+      : "—";
+  } catch (err) {
+    showQueryError("stage3", err);
+  }
+}
+
 // ---------------------------------------------------------------- 轮询与图层
 
 async function pollOnce(): Promise<void> {
@@ -1014,6 +1098,42 @@ async function startLayerLoop(evidence = false): Promise<void> {
 
 // ---------------------------------------------------------------- 交互绑定
 
+/** 等高线叠加：参数来自 launch_info.stage3，不在前端硬编码。 */
+async function toggleContours(): Promise<void> {
+  if (!state.map) return;
+  if (!state.contourVisible) {
+    state.map.setContours([], false);
+    return;
+  }
+  const contour = ((state.launch?.stage3 ?? {}) as Json).contour as Json | undefined;
+  const minZoom = String(contour?.min_zoom ?? "region");
+  if (state.zoom === "global" && minZoom !== "global") {
+    state.map.setContours([], false);
+    state.contourVisible = false;
+    $("btn-contour").classList.remove("active");
+    showQueryError("contour", new Error(`等高线最低观察级别为 ${minZoom}，请先放大视野`));
+    return;
+  }
+  try {
+    const res = await query({
+      kind: "stage3",
+      query: "contour",
+      interval: contour?.interval ?? 0.05,
+      major_multiple: contour?.major_multiple ?? 5,
+    });
+    const segments = (((res.value ?? {}) as Json).segments ?? []) as Array<{
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      major: boolean;
+    }>;
+    state.map.setContours(segments, true);
+  } catch (err) {
+    showQueryError("contour", err);
+  }
+}
+
 function bindControls(): void {
   $("btn-pause").addEventListener("click", () => void submit({ type: "pause" }));
   $("btn-resume").addEventListener("click", () => void submit({ type: "resume" }));
@@ -1079,6 +1199,11 @@ function bindControls(): void {
     });
 
   $("event-refresh").addEventListener("click", () => void refreshEvents());
+  $("btn-contour").addEventListener("click", () => {
+    state.contourVisible = !state.contourVisible;
+    $("btn-contour").classList.toggle("active", state.contourVisible);
+    void toggleContours();
+  });
   $("btn-rename").addEventListener("click", () => {
     const name = ($("rename-input") as HTMLInputElement).value.trim();
     if (!state.selectedId || !name) return;
@@ -1364,6 +1489,7 @@ async function boot(): Promise<void> {
   await refreshCatalogue();
   await startLayerLoop(false);
   await refreshEvents();
+  await refreshStage3();
   logLine("boot: panels initialised");
   const refreshMs = Math.max(20, 1000 / (ui.refresh_hz > 0 ? ui.refresh_hz : 10));
   const layerMs = Math.max(200, 1000 / (ui.layer_refresh_hz > 0 ? ui.layer_refresh_hz : 1));
@@ -1371,6 +1497,8 @@ async function boot(): Promise<void> {
   window.setInterval(() => void startLayerLoop(false), layerMs);
   // 事件面板低频自动刷新（事件环有界，只展示最近窗口）。
   window.setInterval(() => void refreshEvents(), 5000);
+  // Stage 3 面板低频刷新（天气/漏斗/行为/播报）。
+  window.setInterval(() => void refreshStage3(), 5000);
   // 档案/环境格跟随模拟推进刷新（证据模式下由脚本控制，不自动刷新）。
   if (!launch.evidence) {
     window.setInterval(() => void refreshSelection(), layerMs);

@@ -6,6 +6,8 @@
 //! Stage 0 不包含生态、代谢、繁殖、死亡等 Stage 1 机制。
 
 pub mod archive;
+pub mod behavior;
+pub mod disaster;
 pub mod env;
 pub mod event;
 pub mod geo;

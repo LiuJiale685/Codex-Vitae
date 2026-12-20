@@ -1,6 +1,8 @@
 //! 输出与构建世界的小工具。
 
+use cv_config::stage3::Stage3Baseline;
 use cv_core::{WorldConfig, WorldGenerationConfig};
+use cv_world::env::DynamicsParams;
 use cv_world::world::{World, WorldBuildOptions};
 
 use crate::cli::Command;
@@ -27,47 +29,109 @@ pub fn load_baseline(cmd: &Command) -> Result<Option<Stage1Baseline>, String> {
     }
 }
 
+/// 读取 `--config`；若文件是 Stage 3 基线，返回其 Stage 2 部分与动态环境参数。
+fn load_stage3(cmd: &Command) -> Result<Option<Stage3Baseline>, String> {
+    let Some(path) = &cmd.config_path else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("读取配置失败 {}: {e}", path.display()))?;
+    if !text.contains("\"diel\"") {
+        return Ok(None);
+    }
+    Ok(Some(Stage3Baseline::from_json(&text)?))
+}
+
 /// 构建世界。返回 (world, 生成耗时毫秒)。
 ///
 /// 给了 `--config` 时，世界参数全部来自基线文件（种子仍可用 `--seed` 覆盖），
 /// 并按 POP-002 播种初始种群；`--population` 显式给出时以命令行为准。
 pub fn build_world(cmd: &Command) -> Result<(World, f64), String> {
     let started = std::time::Instant::now();
-    let baseline = load_baseline(cmd)?;
+    let stage3 = load_stage3(cmd)?;
+    let baseline = if stage3.is_some() {
+        None
+    } else {
+        load_baseline(cmd)?
+    };
 
-    let mut options = match &baseline {
-        Some(b) => {
-            let mut config = b.world.clone();
-            if cmd.seed != config.seed {
-                config = WorldConfig::with_generation(cmd.seed, config.generation.clone());
-                config.map_width = b.world.map_width;
-                config.map_height = b.world.map_height;
-                config.bounds = b.world.bounds.clone();
-                config.unit_profile = b.world.unit_profile.clone();
-                config.time_profile = b.world.time_profile.clone();
-                config.simulation_profile = b.world.simulation_profile.clone();
-            }
-            WorldBuildOptions::new(config)
-                .with_ecology(b.ecology.clone())
-                .with_allometry(b.allometry.clone())
-                .with_reproduction(b.reproduction.clone())
-                .with_life_history(b.life_history.clone())
-                .with_genome_defaults(b.genome_defaults.clone())
-                .with_archetype_mix(b.archetype_mix)
-                .with_ledger_policy(b.ledger_policy)
-                .with_safety_net(b.safety_net)
-                .with_environment(b.environment.clone())
-                .with_initial_population(initial_population_for(cmd, b))
-                .with_max_population(b.max_population)
+    let mut options = if let Some(s3) = &stage3 {
+        let b = &s3.stage2.stage1;
+        let mut config = b.world.clone();
+        if cmd.seed != config.seed {
+            config = WorldConfig::with_generation(cmd.seed, config.generation.clone());
+            config.map_width = b.world.map_width;
+            config.map_height = b.world.map_height;
+            config.bounds = b.world.bounds.clone();
+            config.unit_profile = b.world.unit_profile.clone();
+            config.time_profile = b.world.time_profile.clone();
+            config.simulation_profile = b.world.simulation_profile.clone();
         }
-        None => {
-            let config = build_config(cmd)?;
-            WorldBuildOptions::new(config).with_initial_population(cmd.population)
+        WorldBuildOptions::new(config)
+            .with_ecology(b.ecology.clone())
+            .with_allometry(b.allometry.clone())
+            .with_reproduction(b.reproduction.clone())
+            .with_life_history(b.life_history.clone())
+            .with_genome_defaults(b.genome_defaults.clone())
+            .with_archetype_mix(b.archetype_mix)
+            .with_ledger_policy(b.ledger_policy)
+            .with_safety_net(b.safety_net)
+            .with_environment(b.environment.clone())
+            .with_initial_population(initial_population_for(cmd, b))
+            .with_max_population(b.max_population)
+            .with_dynamic_environment(s3.dynamic_environment)
+            .with_dynamics(DynamicsParams {
+                diel: s3.diel,
+                season: s3.season,
+                weather: s3.weather,
+                water: s3.water,
+            })
+            .with_behavior(s3.behavior)
+            .with_dev_mode(s3.dev_mode.clone())
+            .with_funnel_window(
+                s3.reproduction_r1.window_ticks,
+                s3.reproduction_r1.min_sample_size,
+            )
+            .with_disaster(s3.disaster)
+    } else {
+        match &baseline {
+            Some(b) => {
+                let mut config = b.world.clone();
+                if cmd.seed != config.seed {
+                    config = WorldConfig::with_generation(cmd.seed, config.generation.clone());
+                    config.map_width = b.world.map_width;
+                    config.map_height = b.world.map_height;
+                    config.bounds = b.world.bounds.clone();
+                    config.unit_profile = b.world.unit_profile.clone();
+                    config.time_profile = b.world.time_profile.clone();
+                    config.simulation_profile = b.world.simulation_profile.clone();
+                }
+                WorldBuildOptions::new(config)
+                    .with_ecology(b.ecology.clone())
+                    .with_allometry(b.allometry.clone())
+                    .with_reproduction(b.reproduction.clone())
+                    .with_life_history(b.life_history.clone())
+                    .with_genome_defaults(b.genome_defaults.clone())
+                    .with_archetype_mix(b.archetype_mix)
+                    .with_ledger_policy(b.ledger_policy)
+                    .with_safety_net(b.safety_net)
+                    .with_environment(b.environment.clone())
+                    .with_initial_population(initial_population_for(cmd, b))
+                    .with_max_population(b.max_population)
+            }
+            None => {
+                let config = build_config(cmd)?;
+                WorldBuildOptions::new(config).with_initial_population(cmd.population)
+            }
         }
     };
     options.probe_count = cmd.probes;
 
-    let run_control = baseline.as_ref().map(|b| b.run_control.clone());
+    let run_control = if let Some(s3) = &stage3 {
+        Some(s3.stage2.stage1.run_control.clone())
+    } else {
+        baseline.as_ref().map(|b| b.run_control.clone())
+    };
     let mut world = World::build(options)?;
     if let Some(control) = run_control {
         // 基线里的运行控制必须真正作用到调度器，否则「paused=true 却照常推进」

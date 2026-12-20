@@ -411,6 +411,9 @@ pub struct Organism {
     pub reproduction_interval_ticks: u64,
     pub last_reproduction_tick: Option<u64>,
     pub death_tick: Option<u64>,
+    /// 效用行为状态（Stage 3）；未启用行为时保持默认。
+    #[serde(default)]
+    pub behavior: crate::behavior::BehaviorState,
 }
 
 impl Organism {
@@ -456,6 +459,7 @@ impl Organism {
             life_history,
             last_reproduction_tick: None,
             death_tick: None,
+            behavior: crate::behavior::BehaviorState::default(),
         };
         o.sync_derived(stoich, &AllometryCoefficients::default());
         o
@@ -533,6 +537,7 @@ impl Organism {
         h.write_f64(self.health);
         h.write_u64(self.last_reproduction_tick.unwrap_or(u64::MAX));
         h.write_u64(self.death_tick.unwrap_or(u64::MAX));
+        self.behavior.state_hash(h);
         write_genome_hash(h, &self.genome);
     }
 }
@@ -559,6 +564,7 @@ pub fn write_genome_hash(h: &mut StableHasher, g: &GenomeV0) {
     h.write_byte(u8::from(g.modules.sexual_reproduction));
     h.write_byte(u8::from(g.modules.detritus_processing));
     h.write_byte(u8::from(g.modules.photosynthesis));
+    h.write_byte(g.modules.development_mode.code());
     h.write_f64(g.mutation_profile.mutation_rate.unwrap_or(f64::NAN));
     h.write_f64(g.mutation_profile.mutation_sigma.unwrap_or(f64::NAN));
     h.write_f64(g.mutation_profile.large_mutation_multiplier);

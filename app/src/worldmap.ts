@@ -82,12 +82,21 @@ function ramp(t: number): [number, number, number] {
   ];
 }
 
+export interface ContourSegmentDto {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  major: boolean;
+}
+
 export class WorldMap {
   private app = new Application();
   private worldContainer = new Container();
   private terrainSprite: Sprite | null = null;
   private envSprite: Sprite | null = null;
   private eventGraphics = new Graphics();
+  private contourGraphics = new Graphics();
   private organisms = new Container();
   private selection = new Graphics();
   private spritePool = new Map<bigint, Sprite>();
@@ -126,6 +135,7 @@ export class WorldMap {
     });
     this.app.stage.addChild(this.worldContainer);
     this.worldContainer.addChild(this.eventGraphics);
+    this.worldContainer.addChild(this.contourGraphics);
     this.worldContainer.addChild(this.organisms);
     this.worldContainer.addChild(this.selection);
     this.drawSelection();
@@ -503,6 +513,24 @@ export class WorldMap {
       this.envSprite.destroy({ texture: true });
       this.envSprite = null;
       this.envId = "";
+    }
+  }
+
+  /** 绘制地形等高线（纯派生，不改变世界状态）。 */
+  setContours(segments: ContourSegmentDto[], visible: boolean): void {
+    this.contourGraphics.clear();
+    if (!visible) return;
+    const cellSize = this.worldSizeSbl / Math.max(1, this.gridSize);
+    const scale = this.worldContainer.scale.x || 1;
+    for (const s of segments) {
+      this.contourGraphics
+        .moveTo(s.x1 * cellSize, s.y1 * cellSize)
+        .lineTo(s.x2 * cellSize, s.y2 * cellSize)
+        .stroke({
+          width: (s.major ? 1.6 : 0.7) / scale,
+          color: s.major ? 0xf2e6c8 : 0xffffff,
+          alpha: s.major ? 0.65 : 0.28,
+        });
     }
   }
 

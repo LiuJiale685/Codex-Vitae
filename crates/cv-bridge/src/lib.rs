@@ -10,6 +10,7 @@
 //!   不编造纪元时长。
 
 pub mod command;
+pub mod contour;
 pub mod events;
 pub mod frame;
 pub mod individual;
@@ -23,6 +24,7 @@ pub mod types;
 pub use command::{
     CommandEnvelope, CommandReject, CommandResult, EngineCommand, SPEED_STEPS,
 };
+pub use contour::{derive_contours, ContourGrid, ContourParams, ContourSegment};
 pub use events::{event_markers, EventDto, EventFilter, EventMarker, EventPage, FactDto, HypothesisDto};
 pub use frame::{
     decode_organisms, encode_organisms, FrameHeader, OrganismSprite, FRAME_FORMAT_VERSION,

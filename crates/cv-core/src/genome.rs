@@ -132,6 +132,48 @@ impl MutationClamp {
     }
 }
 
+/// 发育模式（Stage 3 唯一新增的 Genome v0 枚举开关）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DevelopmentMode {
+    /// 卵生：先产卵，孵化后成为个体。
+    #[default]
+    Oviparity,
+    /// 胎生：母体妊娠，分娩后成为个体。
+    Viviparity,
+}
+
+impl DevelopmentMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DevelopmentMode::Oviparity => "oviparity",
+            DevelopmentMode::Viviparity => "viviparity",
+        }
+    }
+
+    pub fn code(self) -> u8 {
+        match self {
+            DevelopmentMode::Oviparity => 0,
+            DevelopmentMode::Viviparity => 1,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => DevelopmentMode::Oviparity,
+            1 => DevelopmentMode::Viviparity,
+            _ => return None,
+        })
+    }
+
+    pub fn flipped(self) -> Self {
+        match self {
+            DevelopmentMode::Oviparity => DevelopmentMode::Viviparity,
+            DevelopmentMode::Viviparity => DevelopmentMode::Oviparity,
+        }
+    }
+}
+
 /// Genome v0 能力开关与模块。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenomeModules {
@@ -145,6 +187,9 @@ pub struct GenomeModules {
     pub detritus_processing: bool,
     /// 是否具备光合能力（生产者模块）。
     pub photosynthesis: bool,
+    /// 发育模式（Stage 3）。
+    #[serde(default)]
+    pub development_mode: DevelopmentMode,
 }
 
 impl Default for GenomeModules {
@@ -155,6 +200,7 @@ impl Default for GenomeModules {
             sexual_reproduction: false,
             detritus_processing: false,
             photosynthesis: true,
+            development_mode: DevelopmentMode::Oviparity,
         }
     }
 }

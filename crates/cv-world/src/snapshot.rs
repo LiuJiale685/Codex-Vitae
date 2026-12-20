@@ -228,7 +228,7 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
         let x = p.f64().map_err(stringify_err)?;
         let y = p.f64().map_err(stringify_err)?;
         let spawned_at_tick = p.u64().map_err(stringify_err)?;
-        let genome = read_genome(&mut p)?;
+        let genome = read_genome(&mut p, format_version)?;
         probes.insert(
             id.raw(),
             ProbeEntity {
@@ -686,6 +686,34 @@ pub(crate) struct Stage1State {
     /// 水量状态（区域水汽 + 通量累计）。
     #[serde(default)]
     pub(crate) water: crate::water::WaterState,
+    /// 效用行为参数（Stage 3）。
+    #[serde(default)]
+    pub(crate) behavior: crate::behavior::BehaviorParams,
+    /// 当前行为窗口与最近完成窗口。
+    #[serde(default)]
+    pub(crate) behavior_window: crate::behavior::BehaviorWindow,
+    #[serde(default)]
+    pub(crate) last_behavior_window: Option<crate::behavior::BehaviorWindow>,
+    /// 发育模式与育幼池（Stage 3）。
+    #[serde(default)]
+    pub(crate) dev_mode: crate::reproduction::DevModeParams,
+    #[serde(default)]
+    pub(crate) broods: crate::reproduction::BroodPools,
+    #[serde(default)]
+    pub(crate) funnel_window: crate::reproduction::FunnelWindow,
+    #[serde(default)]
+    pub(crate) last_funnel_window: Option<crate::reproduction::FunnelWindow>,
+    #[serde(default)]
+    pub(crate) funnel_min_sample_size: u64,
+    #[serde(default)]
+    pub(crate) funnel_window_ticks: u64,
+    /// 灾害与播报（Stage 3）。
+    #[serde(default)]
+    pub(crate) disaster: crate::disaster::DisasterState,
+    #[serde(default)]
+    pub(crate) disaster_params: crate::disaster::DisasterParams,
+    #[serde(default)]
+    pub(crate) broadcasts: crate::event::BroadcastLog,
     pub(crate) ledger: crate::ledger::Ledger,
     pub(crate) organisms: crate::life::Population,
     pub(crate) archive: crate::archive::Archive,
@@ -708,6 +736,18 @@ fn write_stage1_state(w: &mut BinaryWriter, world: &World) {
         dynamics: *world.dynamics_params(),
         weather: world.weather().clone(),
         water: world.water().clone(),
+        behavior: *world.behavior_params(),
+        behavior_window: world.behavior_window().clone(),
+        last_behavior_window: world.last_behavior_window().cloned(),
+        dev_mode: world.dev_mode_params().clone(),
+        broods: world.broods().clone(),
+        funnel_window: world.funnel_window().clone(),
+        last_funnel_window: world.last_funnel_window().cloned(),
+        funnel_min_sample_size: world.funnel_min_sample_size(),
+        funnel_window_ticks: world.funnel_window_ticks(),
+        disaster: world.disaster().clone(),
+        disaster_params: *world.disaster_params(),
+        broadcasts: world.broadcasts().clone(),
         ledger: world.ledger().clone(),
         organisms: world.organisms().clone(),
         archive: world.archive().clone(),
@@ -772,6 +812,7 @@ fn write_genome(w: &mut BinaryWriter, g: &GenomeV0) {
     w.bool(g.modules.sexual_reproduction);
     w.bool(g.modules.detritus_processing);
     w.bool(g.modules.photosynthesis);
+    w.u8(g.modules.development_mode.code());
 
     w.bool(g.mutation_profile.mutation_rate.is_some());
     w.f64(g.mutation_profile.mutation_rate.unwrap_or(0.0));
@@ -781,7 +822,7 @@ fn write_genome(w: &mut BinaryWriter, g: &GenomeV0) {
     w.bool(g.mutation_profile.enabled);
 }
 
-fn read_genome(r: &mut BinaryReader<'_>) -> Result<GenomeV0, String> {
+fn read_genome(r: &mut BinaryReader<'_>, format_version: u32) -> Result<GenomeV0, String> {
     let genome_version = r.u16().map_err(stringify_err)?;
     let body_scale = r.f64().map_err(stringify_err)?;
     let maintenance_rate = r.f64().map_err(stringify_err)?;
@@ -808,6 +849,13 @@ fn read_genome(r: &mut BinaryReader<'_>) -> Result<GenomeV0, String> {
         sexual_reproduction: r.bool().map_err(stringify_err)?,
         detritus_processing: r.bool().map_err(stringify_err)?,
         photosynthesis: r.bool().map_err(stringify_err)?,
+        development_mode: if format_version >= 4 {
+            let code = r.u8().map_err(stringify_err)?;
+            cv_core::DevelopmentMode::from_code(code)
+                .ok_or_else(|| format!("未知发育模式码 {code}"))?
+        } else {
+            cv_core::DevelopmentMode::Oviparity
+        },
     };
 
     let has_rate = r.bool().map_err(stringify_err)?;

@@ -70,6 +70,22 @@ pub fn process_consumers(
     params: &EcologyParams,
     allometry: &AllometryCoefficients,
 ) -> ConsumerStats {
+    process_consumers_with_behavior(
+        population, spatial, env, ledger, params, allometry, None,
+    )
+}
+
+/// 带效用行为目标的消费者阶段：锁定 `Feed` 目标时优先朝该实体移动。
+pub fn process_consumers_with_behavior(
+    population: &mut Population,
+    spatial: &mut SpatialHash,
+    env: &mut EnvironmentField,
+    ledger: &mut Ledger,
+    params: &EcologyParams,
+    allometry: &AllometryCoefficients,
+    behavior: Option<&crate::behavior::BehaviorParams>,
+) -> ConsumerStats {
+    let use_behavior = behavior.map(|b| b.enabled).unwrap_or(false);
     let mut stats = ConsumerStats::default();
 
     // 猎物集合：每 Tick 只构建一次，避免每次候选判定都回查种群表。
@@ -101,14 +117,30 @@ pub fn process_consumers(
             continue;
         }
         // 找到感知半径内最近的猎物（不分配结果集，直接取最近满足者）。
-        let target =
-            spatial.nearest_where(organism.x, organism.y, perception, |prey_id| {
-                prey_ids.contains(&prey_id.raw())
-            });
-        let Some(target) = target else {
+        // 效用行为启用且锁定 Feed 目标时，优先朝锁定目标移动；目标失效再回退最近猎物。
+        let locked = if use_behavior
+            && organism.behavior.intent == crate::behavior::Intent::Feed
+        {
+            match organism.behavior.target {
+                crate::behavior::TargetRef::Entity(raw) => population
+                    .get(OrganismId::from_raw(raw))
+                    .filter(|t| is_prey_id(t))
+                    .map(|t| (t.x, t.y)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let target = locked.or_else(|| {
+            spatial
+                .nearest_where(organism.x, organism.y, perception, |prey_id| {
+                    prey_ids.contains(&prey_id.raw())
+                })
+                .map(|t| (t.x, t.y))
+        });
+        let Some((tx, ty)) = target else {
             continue;
         };
-        let (tx, ty) = (target.x, target.y);
 
         let dx = tx - organism.x;
         let dy = ty - organism.y;

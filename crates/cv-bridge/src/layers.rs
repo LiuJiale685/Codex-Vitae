@@ -273,12 +273,17 @@ pub fn build_layer(world: &World, id: LayerId, density_bins: u32) -> LayerGrid {
             }
         }
         LayerId::SoilMoisture => {
+            let dynamic = world.config().simulation_profile.dynamic_environment;
             let values: Vec<f64> = (0..cells)
                 .map(|c| env.ambient_moisture_at(c))
                 .collect();
             grid_from_values(
                 id,
-                "env.ambient_moisture_at（土壤储水派生）",
+                if dynamic {
+                    "env.ambient_moisture_at（土壤储水派生）"
+                } else {
+                    "env.ambient_moisture_at（静态水分查表；动态环境未启用）"
+                },
                 "normalized_moisture",
                 w,
                 h,

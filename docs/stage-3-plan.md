@@ -1,6 +1,6 @@
 # Stage 3（P1 环境与行为）只读审查与实施方案
 
-> 状态：**实施中**（本文件只是方案，未修改任何代码）
+> 状态：**已完成实施**（批次 1–8 全部落地；证据与限制见 `reports/stage-3/` 与 `docs/stage-3-open-issues.md`）
 > 依据：`doc/00` §4 Stage 3、`doc/01` §4.2/§5.5/§5.7.7/§10.2/§10.3、`doc/03` §4.6/§6/§9/§12、`doc/04` §6.1–§6.4
 > 口径提醒：文中数值除标注「冻结」外均为**原型默认**，不是校准后的现实常数。
 >
@@ -13,14 +13,13 @@
 > 身份哈希补齐、stage1/stage2 基线版本头同步；`cargo test --workspace` 全量通过。
 >
 > **批次 2（动态环境）已完成**——`env/dynamic.rs`（昼夜/季节纯函数）、
-> `weather/`（16×16 区域、8 种天气、双线性+时间插值、Environment 子流）、
-> `water/`（水汽/土壤/地表/生物体水 + 8 类通量 + `LEDGER-005`）、
-> `EnvironmentField` 动态层（温度/光照/水分/空气湿度/土壤/地表水）、
-> Tick `Environment` 子阶段 E1–E5、生产者/消费者读取动态环境、
-> 水账本残差进 `passes` 与报告、桥接 `humidity` 真实化（未启用时显式 not_implemented）、
-> ADR-0026/0027/0028、集成测试 `crates/cv-world/tests/stage3_environment.rs`；
-> `cargo test --workspace` 全量通过。
-> 下一批次：效用行为（评分/锁定/9 类失败/冷却 + TEST-012）。
+> `weather/`、`water/`、`EnvironmentField` 动态层、Tick `Environment` 子阶段 E1–E5、
+> 水账本残差进 `passes` 与报告、桥接 `humidity` 真实化、ADR-0026/0027/0028。
+>
+> **批次 3–8 已完成**——行为（ADR-0029）、R1 漏斗与发育模式（ADR-0029）、
+> 灾害/播报（ADR-0030）、等高线（ADR-0030）、Stage 3 配置与 UI 面板、
+> 证据脚本与报告。Stage 3 基线 `config/stage3_baseline.json` 显式启用动态环境、
+> 行为、卵/妊娠与灾害；桌面应用默认加载该基线。
 
 ---
 

@@ -25,7 +25,7 @@ Codex Vitae Headless CLI（Stage 1）
 通用选项:
   --seed <u64>                世界种子（默认 12345）
   --ticks <u64>               推进/对照的 Tick 数（默认 0）
-  --config <path>             读取 Stage 1 基线配置（如 config/stage1_baseline.json）
+  --config <path>             读取基线配置（stage1/stage2/stage3 自动识别）
   --population <u32>          初始生态个体数（POP-002，默认 0 = 不播种）
   --load-population <u32>     额外播种压测个体数（POP-001，默认 0）
   --perf                      逐 Tick 计时，报告中给出 p50/p95

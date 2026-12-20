@@ -18,13 +18,19 @@ use serde::{Deserialize, Serialize};
 use cv_core::hash::StableHasher;
 use cv_core::{
     AllometryCoefficients, GenomeV0, MutationClamp, OrganismId, OrganismIdAllocator, RngStreamId,
-    RngStream, TimeProfile,
+    RngStream, TimeProfile, TrophicMode,
 };
 
 use crate::env::EnvironmentField;
 use crate::ledger::Ledger;
 use crate::life::{EcologyParams, Organism, Population, Stoichiometry};
 use crate::spatial::SpatialHash;
+
+pub mod development;
+pub mod funnel;
+
+pub use development::{Brood, BroodKind, BroodPools, DevModeParams};
+pub use funnel::{FunnelCoverage, FunnelWindow, OviparityStats, ViviparityStats};
 
 /// 繁殖路径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -45,7 +51,10 @@ impl ReproductionMode {
 }
 
 /// 繁殖失败原因。用于漏斗计数，失败不产生 `organism_id` 与亲子边。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum FailureReason {
     /// 未成熟。
     Immature,
@@ -61,6 +70,14 @@ pub enum FailureReason {
     NoMate,
     /// 活体已达容量上限（POP-001 硬上限），本 Tick 不再产出后代。
     CapacityReached,
+    /// 配偶不兼容（发育模式/模块不匹配）。
+    MateIncompatible,
+    /// 目标配偶超出感知/搜索半径。
+    OutOfPerception,
+    /// 卵不可孵化（温度/水分/未受精）。
+    EggUnviable,
+    /// 妊娠终止（能量/健康/灾害）。
+    GestationTerminated,
 }
 
 impl FailureReason {
@@ -73,11 +90,15 @@ impl FailureReason {
             FailureReason::ParentWouldDie => "parent_would_die",
             FailureReason::NoMate => "no_mate",
             FailureReason::CapacityReached => "capacity_reached",
+            FailureReason::MateIncompatible => "mate_incompatible",
+            FailureReason::OutOfPerception => "out_of_perception",
+            FailureReason::EggUnviable => "egg_unviable",
+            FailureReason::GestationTerminated => "gestation_terminated",
         }
     }
 
     /// 全部原因，保证报告输出顺序稳定。
-    pub fn all() -> [FailureReason; 7] {
+    pub fn all() -> [FailureReason; 11] {
         [
             FailureReason::Immature,
             FailureReason::InCooldown,
@@ -86,6 +107,10 @@ impl FailureReason {
             FailureReason::ParentWouldDie,
             FailureReason::NoMate,
             FailureReason::CapacityReached,
+            FailureReason::MateIncompatible,
+            FailureReason::OutOfPerception,
+            FailureReason::EggUnviable,
+            FailureReason::GestationTerminated,
         ]
     }
 }
@@ -206,6 +231,8 @@ pub struct ReproductionStats {
     pub mutations_applied: u64,
     pub failures: BTreeMap<&'static str, u64>,
     pub funnel: ReproductionFunnel,
+    /// 本 Tick 中「窗口内出生、成熟后再次繁殖」的亲代数（第 6 阶段）。
+    pub matured_and_reproduced: u64,
 }
 
 impl ReproductionStats {
@@ -348,6 +375,12 @@ fn recombine(a: &GenomeV0, b: &GenomeV0, rng: &mut RngStream) -> GenomeV0 {
         (x, y) => x.or(y),
     };
     // 营养级 / 模块继承自亲代 A：Stage 1 不做跨营养级杂交（会造出无意义组合）。
+    // 发育模式（Stage 3）从双亲等概率继承。
+    child.modules.development_mode = if rng.next_f64() < 0.5 {
+        a.modules.development_mode
+    } else {
+        b.modules.development_mode
+    };
     child
 }
 
@@ -605,6 +638,70 @@ pub fn process_reproduction(
     }
 
     (stats, births)
+}
+
+/// 把即时出生转换为卵/妊娠育幼池（仅 `dev_mode.enabled` 时由世界调用）。
+///
+/// 子代在 `process_reproduction` 中已经获得亲代划转的物质/能量/水；
+/// 这里把子代从种群与空间索引移出，原样放进育幼池，因此世界总量不变。
+/// 生产者按孢子/种子口径保留即时出生，单列 `external_seed`。
+pub fn defer_births_to_broods(
+    population: &mut Population,
+    spatial: &mut SpatialHash,
+    births: Vec<BirthRecord>,
+    dev: &DevModeParams,
+    tick: u64,
+    living_biomass_energy: f64,
+) -> (Vec<BirthRecord>, Vec<Brood>, u64, u64) {
+    let mut immediate = Vec::new();
+    let mut broods = Vec::new();
+    let mut deferred = 0u64;
+    let mut external_seed = 0u64;
+    for birth in births {
+        let Some(parent) = population.get(birth.parent_a) else {
+            immediate.push(birth);
+            continue;
+        };
+        let is_producer = parent.trophic_mode() == TrophicMode::Producer;
+        let mode = parent.genome.modules.development_mode;
+        if is_producer {
+            external_seed += 1;
+            immediate.push(birth);
+            continue;
+        }
+        let Some(child) = population.remove(birth.child_id) else {
+            immediate.push(birth);
+            continue;
+        };
+        spatial.remove(birth.child_id);
+        let kind = match mode {
+            cv_core::DevelopmentMode::Oviparity => BroodKind::Egg,
+            cv_core::DevelopmentMode::Viviparity => BroodKind::Pregnancy,
+        };
+        let duration = match kind {
+            BroodKind::Egg => dev.incubation_ticks,
+            BroodKind::Pregnancy => dev.gestation_ticks,
+        };
+        broods.push(Brood {
+            brood_id: 0,
+            kind,
+            parent_a: birth.parent_a,
+            parent_b: birth.parent_b,
+            start_tick: tick,
+            due_tick: tick + duration.max(1),
+            x: birth.x,
+            y: birth.y,
+            genomes: vec![child.genome],
+            mass_c: child.element_c,
+            mass_n: child.element_n,
+            mass_p: child.element_p,
+            // 结构能 + 储备能都进入育幼池；孵化时结构能由体质量重新体现。
+            energy: child.element_c * living_biomass_energy + child.energy_reserve,
+            water: child.water_store,
+        });
+        deferred += 1;
+    }
+    (immediate, broods, deferred, external_seed)
 }
 
 /// 世界坐标是否落在陆地上（用于后代落点校验）。

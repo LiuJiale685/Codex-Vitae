@@ -41,7 +41,9 @@ use cv_bridge::{
     FrameHeader, OrganismSprite, StageInfo, WorldStatus,
 };
 use cv_config::stage2::Stage2Baseline;
+use cv_config::stage3::Stage3Baseline;
 use cv_core::WorldConfig;
+use cv_world::env::DynamicsParams;
 use cv_world::world::World;
 
 /// 运行时配置（由 Stage 2 基线与启动参数合成）。
@@ -70,6 +72,7 @@ pub struct RuntimeConfig {
 }
 
 impl RuntimeConfig {
+    /// 由 Stage 2 基线生成运行时配置（历史证据与 Stage 2 回归使用）。
     pub fn from_baseline(baseline: &Stage2Baseline) -> Self {
         Self {
             branch_id: "main".to_string(),
@@ -93,8 +96,35 @@ impl RuntimeConfig {
         }
     }
 
+    /// 由 Stage 3 基线生成运行时配置（动态环境参数进入世界）。
+    pub fn from_stage3_baseline(baseline: &Stage3Baseline) -> Self {
+        Self::from_baseline(&baseline.stage2)
+    }
+
     /// 由基线构建世界（种子/种群可用命令行覆盖）。
-    pub fn build_world(baseline: &Stage2Baseline, seed: Option<u64>, population: Option<u32>) -> Result<World, String> {
+    pub fn build_world(
+        baseline: &Stage2Baseline,
+        seed: Option<u64>,
+        population: Option<u32>,
+    ) -> Result<World, String> {
+        Self::build_world_inner(baseline, seed, population, None)
+    }
+
+    /// 由 Stage 3 基线构建世界：开启动态环境并下发 diel/season/weather/water 参数。
+    pub fn build_world_stage3(
+        baseline: &Stage3Baseline,
+        seed: Option<u64>,
+        population: Option<u32>,
+    ) -> Result<World, String> {
+        Self::build_world_inner(&baseline.stage2, seed, population, Some(baseline))
+    }
+
+    fn build_world_inner(
+        baseline: &Stage2Baseline,
+        seed: Option<u64>,
+        population: Option<u32>,
+        stage3: Option<&Stage3Baseline>,
+    ) -> Result<World, String> {
         let mut options = baseline.stage1.world_options();
         if let Some(seed) = seed {
             if seed != baseline.stage1.world.seed {
@@ -105,6 +135,20 @@ impl RuntimeConfig {
             options.initial_population = pop;
         }
         options.naming_rule = naming_rule_of(baseline);
+        if let Some(s3) = stage3 {
+            options.dynamic_environment = s3.dynamic_environment;
+            options.dynamics = DynamicsParams {
+                diel: s3.diel,
+                season: s3.season,
+                weather: s3.weather,
+                water: s3.water,
+            };
+            options.behavior = s3.behavior;
+            options.dev_mode = s3.dev_mode.clone();
+            options.funnel_window_ticks = s3.reproduction_r1.window_ticks;
+            options.funnel_min_sample_size = s3.reproduction_r1.min_sample_size;
+            options.disaster = s3.disaster;
+        }
         let mut world = World::build(options)?;
         if let Some(control) = Some(baseline.stage1.run_control.clone()) {
             if control.paused {
@@ -166,6 +210,12 @@ pub enum Query {
     EnvCell { x: u32, y: u32 },
     Layer { id: LayerId, full: bool },
     LayerCatalogue,
+    /// Stage 3 只读查询：`weather` / `funnel` / `broadcast` / `contour` / `behavior` / `development`。
+    Stage3 {
+        kind: String,
+        interval: Option<f64>,
+        major_multiple: Option<u32>,
+    },
 }
 
 /// 查询响应。
@@ -177,6 +227,7 @@ pub enum QueryResponse {
     EnvCell(Option<EnvCellInfo>),
     Layer(Vec<u8>),
     LayerCatalogue(Vec<LayerInfo>),
+    Json(serde_json::Value),
     Error { message: String },
 }
 
@@ -938,6 +989,69 @@ fn handle_query(
                 });
             }
             QueryResponse::LayerCatalogue(items)
+        }
+        Query::Stage3 {
+            kind,
+            interval,
+            major_multiple,
+        } => {
+            let value = match kind.as_str() {
+                "weather" => {
+                    let side = world.weather().region_side();
+                    let regions: Vec<serde_json::Value> = world
+                        .weather()
+                        .regions()
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, r)| {
+                            serde_json::json!({
+                                "region": idx,
+                                "x": (idx as u32) % side.max(1),
+                                "y": (idx as u32) / side.max(1),
+                                "current": r.current.as_str(),
+                                "target": r.target.as_str(),
+                                "current_intensity": r.current_intensity,
+                                "target_intensity": r.target_intensity,
+                            })
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "region_side": side,
+                        "enabled": world.config().simulation_profile.dynamic_environment,
+                        "regions": regions,
+                    })
+                }
+                "funnel" => serde_json::to_value(serde_json::json!({
+                    "current": world.funnel_window(),
+                    "last_completed": world.last_funnel_window(),
+                    "window_ticks": world.funnel_window_ticks(),
+                    "min_sample_size": world.funnel_min_sample_size(),
+                }))
+                .unwrap_or(serde_json::Value::Null),
+                "broadcast" => serde_json::to_value(world.broadcasts())
+                    .unwrap_or(serde_json::Value::Null),
+                "behavior" => serde_json::to_value(serde_json::json!({
+                    "current": world.behavior_window(),
+                    "last_completed": world.last_behavior_window(),
+                    "enabled": world.behavior_params().enabled,
+                }))
+                .unwrap_or(serde_json::Value::Null),
+                "development" => serde_json::json!({
+                    "enabled": world.dev_mode_params().enabled,
+                    "active_broods": world.broods().len(),
+                    "pending_offspring": world.broods().pending_offspring(),
+                    "oviparity": world.funnel_window().oviparity,
+                    "viviparity": world.funnel_window().viviparity,
+                }),
+                "contour" => {
+                    let interval = interval.unwrap_or(0.05);
+                    let major = major_multiple.unwrap_or(5);
+                    serde_json::to_value(cv_bridge::derive_contours(world, interval, major))
+                        .unwrap_or(serde_json::Value::Null)
+                }
+                other => serde_json::json!({ "error": format!("未知 Stage 3 查询 `{other}`") }),
+            };
+            QueryResponse::Json(value)
         }
     }
 }

@@ -326,6 +326,7 @@ mod tests {
 
     #[test]
     fn event_kinds_are_listed() {
-        assert_eq!(event_kinds().len(), 4);
+        // Stage 3 扩展为 9 类（出生/死亡/账本/负池/灾害/发育/崩溃/恢复/灭绝）。
+        assert_eq!(event_kinds().len(), 9);
     }
 }

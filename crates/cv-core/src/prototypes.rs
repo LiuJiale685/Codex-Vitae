@@ -9,7 +9,7 @@
 //! 原型里，而是由 [`GenomeDefaults`] 注入，并在配置文件中标记 `pending_calibration`。
 
 use crate::genome::{
-    CoreTraits, GenomeModules, GenomeV0, MutationProfile, TrophicMode,
+    CoreTraits, DevelopmentMode, GenomeModules, GenomeV0, MutationProfile, TrophicMode,
 };
 
 /// 待校准基因参数的集中载体。
@@ -143,6 +143,7 @@ impl Archetype {
                     sexual_reproduction: false,
                     detritus_processing: false,
                     photosynthesis: true,
+                    development_mode: DevelopmentMode::Oviparity,
                 },
             ),
             Archetype::HardyProducer => (
@@ -163,6 +164,7 @@ impl Archetype {
                     sexual_reproduction: false,
                     detritus_processing: false,
                     photosynthesis: true,
+                    development_mode: DevelopmentMode::Oviparity,
                 },
             ),
             Archetype::SmallConsumer => (
@@ -183,6 +185,7 @@ impl Archetype {
                     sexual_reproduction: false,
                     detritus_processing: false,
                     photosynthesis: false,
+                    development_mode: DevelopmentMode::Oviparity,
                 },
             ),
             Archetype::Detritivore => (
@@ -203,6 +206,7 @@ impl Archetype {
                     sexual_reproduction: false,
                     detritus_processing: true,
                     photosynthesis: false,
+                    development_mode: DevelopmentMode::Oviparity,
                 },
             ),
             Archetype::OpportunistConsumer => (
@@ -225,6 +229,7 @@ impl Archetype {
                     sexual_reproduction: false,
                     detritus_processing: true,
                     photosynthesis: false,
+                    development_mode: DevelopmentMode::Oviparity,
                 },
             ),
         };

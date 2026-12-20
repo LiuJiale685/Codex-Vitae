@@ -512,7 +512,33 @@ impl EnvironmentField {
         }
     }
 
-    /// 由区域水汽与土壤储水派生空气湿度指数与水分指数 [0,1]。
+    /// 叠加区域灾害效果（只改动态层，不改静态基准与物质库存）。
+    pub fn apply_disaster_effects(
+        &mut self,
+        disaster: &crate::disaster::DisasterState,
+        region_cells: u32,
+    ) {
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let cell = y as usize * self.width as usize + x as usize;
+                let (temp_offset, moisture_offset, light_mult) =
+                    disaster.effect_at(x, y, region_cells);
+                if temp_offset != 0.0 {
+                    self.ambient_temperature[cell] += temp_offset;
+                }
+                if light_mult != 1.0 {
+                    self.ambient_light[cell] =
+                        (self.ambient_light[cell] * light_mult).clamp(0.0, 1.0);
+                }
+                if moisture_offset != 0.0 {
+                    self.ambient_moisture[cell] =
+                        (self.ambient_moisture[cell] + moisture_offset).clamp(0.0, 1.0);
+                }
+            }
+        }
+    }
+
+    /// 派生空气湿度与水分指数（由区域水汽与土壤储水计算）。
     pub fn update_humidity_and_moisture(
         &mut self,
         tick: u64,

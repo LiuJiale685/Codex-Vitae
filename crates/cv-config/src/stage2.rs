@@ -229,8 +229,20 @@ impl Stage2Baseline {
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
+        Self::from_json_with_extra(text, &[])
+    }
+
+    /// 解析 Stage 2 段，并允许根节点出现额外段（Stage 3 基线在 Stage 2 段之上扩展）。
+    ///
+    /// 额外段只放宽**根键白名单**；其内部键由调用方自行校验。
+    pub fn from_json_with_extra(
+        text: &str,
+        extra_root_keys: &[&str],
+    ) -> Result<Self, String> {
         // Stage 1 段复用同一解析器：版本校验、缺键/未知键拒绝全部继承。
-        let stage1 = Stage1Baseline::from_json_with_extra(text, &STAGE2_ROOT_KEYS)?;
+        let mut allowed = STAGE2_ROOT_KEYS.to_vec();
+        allowed.extend_from_slice(extra_root_keys);
+        let stage1 = Stage1Baseline::from_json_with_extra(text, &allowed)?;
 
         let root: Value =
             serde_json::from_str(text).map_err(|e| format!("配置不是合法 JSON: {e}"))?;

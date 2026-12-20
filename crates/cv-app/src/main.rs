@@ -17,7 +17,7 @@ use cv_bridge::command::{CommandEnvelope, CommandResult};
 use cv_bridge::events::EventFilter;
 use cv_bridge::layers::LayerId;
 use cv_bridge::pedigree::PedigreeRequest;
-use cv_config::stage2::Stage2Baseline;
+use cv_config::stage3::Stage3Baseline;
 use cv_runtime::{EngineHandle, Query, QueryResponse, RuntimeConfig};
 use serde_json::{json, Value};
 use tauri::State;
@@ -30,8 +30,10 @@ struct AppState {
     snapshot_loaded: Option<String>,
     config_path: String,
     evidence: bool,
-    /// 观察界面参数（来自 `config/stage2_baseline.json` 的 `ui`/`bridge` 段）。
+    /// 观察界面参数（来自 `config/stage3_baseline.json` 的 `ui`/`bridge` 段）。
     ui: Value,
+    /// Stage 3 动态环境参数（来自同一基线，禁止前端硬编码）。
+    stage3: Value,
 }
 
 #[derive(Debug, Default)]
@@ -83,22 +85,22 @@ fn parse_args() -> Args {
     args
 }
 
-fn resolve_config(arg: Option<PathBuf>) -> Result<(PathBuf, Stage2Baseline), String> {
+fn resolve_config(arg: Option<PathBuf>) -> Result<(PathBuf, Stage3Baseline), String> {
     if let Some(path) = arg {
-        let baseline = Stage2Baseline::load(&path)?;
+        let baseline = Stage3Baseline::load(&path)?;
         return Ok((path, baseline));
     }
     let candidates = [
-        PathBuf::from("config/stage2_baseline.json"),
-        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/stage2_baseline.json")),
+        PathBuf::from("config/stage3_baseline.json"),
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/stage3_baseline.json")),
     ];
     for path in candidates {
         if path.exists() {
-            let baseline = Stage2Baseline::load(&path)?;
+            let baseline = Stage3Baseline::load(&path)?;
             return Ok((path, baseline));
         }
     }
-    Err("找不到 config/stage2_baseline.json；请用 --config 指定".to_string())
+    Err("找不到 config/stage3_baseline.json；请用 --config 指定".to_string())
 }
 
 #[tauri::command]
@@ -111,6 +113,7 @@ async fn launch_info(state: State<'_, AppState>) -> Result<Value, String> {
         "snapshot_loaded": state.snapshot_loaded,
         "config_path": state.config_path,
         "ui": state.ui,
+        "stage3": state.stage3,
         "browser_only": false,
     }))
 }
@@ -204,6 +207,18 @@ async fn query(state: State<'_, AppState>, request: Value) -> Result<Value, Stri
             y: request.get("y").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
         },
         "layer_catalogue" => Query::LayerCatalogue,
+        "stage3" => Query::Stage3 {
+            kind: request
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            interval: request.get("interval").and_then(|v| v.as_f64()),
+            major_multiple: request
+                .get("major_multiple")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as u32),
+        },
         "layer" => {
             let id = request
                 .get("id")
@@ -236,6 +251,7 @@ async fn query(state: State<'_, AppState>, request: Value) -> Result<Value, Stri
             ("layer_catalogue", serde_json::to_value(v).unwrap_or(Value::Null))
         }
         QueryResponse::Layer(_) => ("layer", Value::Null),
+        QueryResponse::Json(v) => ("stage3", v),
         QueryResponse::Error { message } => ("error", json!({ "message": message })),
     };
     Ok(json!({ "kind": tag, "value": value, "meta": meta }))
@@ -340,7 +356,7 @@ fn main() {
         }
     };
 
-    let mut cfg = RuntimeConfig::from_baseline(&baseline);
+    let mut cfg = RuntimeConfig::from_stage3_baseline(&baseline);
     let (world, snapshot_loaded) = match &args.snapshot {
         Some(path) => match cv_world::snapshot::load_snapshot(path) {
             Ok((world, _meta)) => {
@@ -352,7 +368,7 @@ fn main() {
                 std::process::exit(2);
             }
         },
-        None => match RuntimeConfig::build_world(&baseline, args.seed, args.population) {
+        None => match RuntimeConfig::build_world_stage3(&baseline, args.seed, args.population) {
             Ok(world) => (world, None),
             Err(err) => {
                 eprintln!("构建世界失败: {err}");
@@ -387,15 +403,39 @@ fn main() {
         config_path: config_path.display().to_string(),
         evidence: args.evidence,
         ui: json!({
-            "refresh_hz": baseline.ui.refresh_hz,
-            "layer_refresh_hz": baseline.ui.layer_refresh_hz,
-            "initial_zoom": baseline.ui.initial_zoom.as_str(),
-            "event_page_size": baseline.ui.event_page_size,
+            "refresh_hz": baseline.stage2.ui.refresh_hz,
+            "layer_refresh_hz": baseline.stage2.ui.layer_refresh_hz,
+            "initial_zoom": baseline.stage2.ui.initial_zoom.as_str(),
+            "event_page_size": baseline.stage2.ui.event_page_size,
             "zoom": {
-                "global_cells": baseline.ui.zoom.global_cells,
-                "region_cells": baseline.ui.zoom.region_cells,
-                "habitat_cells": baseline.ui.zoom.habitat_cells,
-                "organism_perception_factor": baseline.ui.zoom.organism_perception_factor,
+                "global_cells": baseline.stage2.ui.zoom.global_cells,
+                "region_cells": baseline.stage2.ui.zoom.region_cells,
+                "habitat_cells": baseline.stage2.ui.zoom.habitat_cells,
+                "organism_perception_factor": baseline.stage2.ui.zoom.organism_perception_factor,
+            },
+        }),
+        stage3: json!({
+            "dynamic_environment": baseline.dynamic_environment,
+            "diel": baseline.diel,
+            "season": baseline.season,
+            "weather": baseline.weather,
+            "water": baseline.water,
+            "behavior": baseline.behavior,
+            "reproduction_r1": {
+                "window_ticks": baseline.reproduction_r1.window_ticks,
+                "min_sample_size": baseline.reproduction_r1.min_sample_size,
+            },
+            "dev_mode": baseline.dev_mode,
+            "disaster": baseline.disaster,
+            "broadcast": {
+                "max_items": baseline.broadcast.max_items,
+                "population_crash_drop_ratio": baseline.broadcast.population_crash_drop_ratio,
+                "recovery_ratio": baseline.broadcast.recovery_ratio,
+            },
+            "contour": {
+                "interval": baseline.contour.interval,
+                "major_multiple": baseline.contour.major_multiple,
+                "min_zoom": baseline.contour.min_zoom,
             },
         }),
     };

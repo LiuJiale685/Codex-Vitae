@@ -23,7 +23,8 @@ pub use config::{
     WorldConfig, WorldGenerationConfig, WorldGenerationStyle,
 };
 pub use genome::{
-    CoreTraits, GenomeModules, GenomeV0, MutationClamp, MutationProfile, TrophicMode,
+    CoreTraits, DevelopmentMode, GenomeModules, GenomeV0, MutationClamp, MutationProfile,
+    TrophicMode,
 };
 pub use id::{OrganismId, OrganismIdAllocator};
 pub use life_history::LifeHistoryParams;

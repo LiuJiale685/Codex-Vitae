@@ -93,6 +93,25 @@ pub struct World {
     safety_net: crate::env::SafetyNetParams,
     /// 动态环境参数总成（diel/season/weather/water）。
     dynamics: crate::env::DynamicsParams,
+    /// 效用行为参数（Stage 3）。
+    behavior: crate::behavior::BehaviorParams,
+    /// 当前行为窗口与最近完成窗口。
+    behavior_window: crate::behavior::BehaviorWindow,
+    last_behavior_window: Option<crate::behavior::BehaviorWindow>,
+    /// 发育模式参数（卵生/胎生）。
+    dev_mode: crate::reproduction::DevModeParams,
+    /// 育幼池（卵/妊娠）。
+    broods: crate::reproduction::BroodPools,
+    /// R1 漏斗窗口。
+    funnel_window: crate::reproduction::FunnelWindow,
+    last_funnel_window: Option<crate::reproduction::FunnelWindow>,
+    funnel_window_ticks: u64,
+    funnel_min_sample_size: u64,
+    /// 区域灾害状态与参数（Stage 3）。
+    disaster: crate::disaster::DisasterState,
+    disaster_params: crate::disaster::DisasterParams,
+    /// 世界播报（由事件日志幂等派生）。
+    broadcasts: crate::event::BroadcastLog,
     /// 天气场（区域级，进快照）。
     weather: crate::weather::WeatherField,
     /// 水量状态（区域水汽 + 通量累计，进快照）。
@@ -156,6 +175,15 @@ pub struct WorldBuildOptions {
     pub safety_net: crate::env::SafetyNetParams,
     /// 动态环境参数总成（diel/season/weather/water）。Stage 3 原型默认。
     pub dynamics: crate::env::DynamicsParams,
+    /// 效用行为参数（默认关闭，保持 Stage 0–2 语义）。
+    pub behavior: crate::behavior::BehaviorParams,
+    /// 发育模式参数（默认关闭，保持即时出生语义）。
+    pub dev_mode: crate::reproduction::DevModeParams,
+    /// R1 漏斗窗口长度与最小样本量。
+    pub funnel_window_ticks: u64,
+    pub funnel_min_sample_size: u64,
+    /// 灾害参数（默认关闭）。
+    pub disaster: crate::disaster::DisasterParams,
     /// 是否启用动态环境（昼夜/季节/天气/水量）。默认 false，保持 Stage 0–2 语义。
     pub dynamic_environment: bool,
     /// 初始资源池分布（默认按格投放 20 N / 4 P）。
@@ -187,6 +215,11 @@ impl WorldBuildOptions {
             ledger_policy: LedgerPolicy::default(),
             safety_net: crate::env::SafetyNetParams::default(),
             dynamics: crate::env::DynamicsParams::default(),
+            behavior: crate::behavior::BehaviorParams::default(),
+            dev_mode: crate::reproduction::DevModeParams::default(),
+            funnel_window_ticks: 1440,
+            funnel_min_sample_size: 30,
+            disaster: crate::disaster::DisasterParams::default(),
             dynamic_environment: false,
             initial_pools: InitialPools::default(),
             atmosphere_c: DEFAULT_ATMOSPHERE_CO2_C,
@@ -273,6 +306,31 @@ impl WorldBuildOptions {
         self
     }
 
+    /// 覆盖效用行为参数（Stage 3）。
+    pub fn with_behavior(mut self, behavior: crate::behavior::BehaviorParams) -> Self {
+        self.behavior = behavior;
+        self
+    }
+
+    /// 覆盖发育模式参数（Stage 3）。
+    pub fn with_dev_mode(mut self, dev_mode: crate::reproduction::DevModeParams) -> Self {
+        self.dev_mode = dev_mode;
+        self
+    }
+
+    /// 覆盖 R1 漏斗窗口参数。
+    pub fn with_funnel_window(mut self, window_ticks: u64, min_sample_size: u64) -> Self {
+        self.funnel_window_ticks = window_ticks;
+        self.funnel_min_sample_size = min_sample_size;
+        self
+    }
+
+    /// 覆盖灾害参数（Stage 3）。
+    pub fn with_disaster(mut self, disaster: crate::disaster::DisasterParams) -> Self {
+        self.disaster = disaster;
+        self
+    }
+
     /// 覆盖初始资源池分布。
     pub fn with_initial_pools(mut self, initial_pools: InitialPools) -> Self {
         self.initial_pools = initial_pools;
@@ -340,6 +398,12 @@ impl World {
         validate_archetype_mix(&options.archetype_mix)?;
         options.safety_net.validate()?;
         options.dynamics.validate()?;
+        options.behavior.validate()?;
+        options.dev_mode.validate()?;
+        options.disaster.validate()?;
+        if options.funnel_window_ticks == 0 || options.funnel_min_sample_size == 0 {
+            return Err("漏斗窗口长度与最小样本量必须为正".to_string());
+        }
         options.initial_pools.validate()?;
         options.naming_rule.validate()?;
         if !options.atmosphere_c.is_finite() || options.atmosphere_c < 0.0 {
@@ -414,6 +478,11 @@ impl World {
         let archetype_mix = options.archetype_mix;
         let ledger_policy = options.ledger_policy;
         let safety_net = options.safety_net;
+        let behavior = options.behavior;
+        let dev_mode = options.dev_mode.clone();
+        let funnel_window_ticks = options.funnel_window_ticks;
+        let funnel_min_sample_size = options.funnel_min_sample_size;
+        let disaster_params = options.disaster;
         let ledger = Ledger::new(ElementTotals::new(0.0, 0.0, 0.0), 0.0);
 
         let mut world = Self {
@@ -438,6 +507,18 @@ impl World {
             ledger_policy,
             safety_net,
             dynamics,
+            behavior,
+            behavior_window: crate::behavior::BehaviorWindow::new(0, &behavior),
+            last_behavior_window: None,
+            dev_mode,
+            broods: crate::reproduction::BroodPools::new(),
+            funnel_window: crate::reproduction::FunnelWindow::new(0, funnel_window_ticks),
+            last_funnel_window: None,
+            funnel_window_ticks,
+            funnel_min_sample_size,
+            disaster: crate::disaster::DisasterState::default(),
+            disaster_params,
+            broadcasts: crate::event::BroadcastLog::new(),
             weather,
             water,
             max_population: if options.max_population == 0 {
@@ -516,6 +597,21 @@ impl World {
             ledger_policy: LedgerPolicy::default(),
             safety_net: crate::env::SafetyNetParams::default(),
             dynamics: crate::env::DynamicsParams::default(),
+            behavior: crate::behavior::BehaviorParams::default(),
+            behavior_window: crate::behavior::BehaviorWindow::new(
+                0,
+                &crate::behavior::BehaviorParams::default(),
+            ),
+            last_behavior_window: None,
+            dev_mode: crate::reproduction::DevModeParams::default(),
+            broods: crate::reproduction::BroodPools::new(),
+            funnel_window: crate::reproduction::FunnelWindow::new(0, 1440),
+            last_funnel_window: None,
+            funnel_window_ticks: 1440,
+            funnel_min_sample_size: 30,
+            disaster: crate::disaster::DisasterState::default(),
+            disaster_params: crate::disaster::DisasterParams::default(),
+            broadcasts: crate::event::BroadcastLog::new(),
             weather: crate::weather::WeatherField::new(
                 width,
                 height,
@@ -619,6 +715,66 @@ impl World {
         &self.dynamics
     }
 
+    /// 效用行为参数（只读）。
+    pub fn behavior_params(&self) -> &crate::behavior::BehaviorParams {
+        &self.behavior
+    }
+
+    /// 当前行为窗口（只读）。
+    pub fn behavior_window(&self) -> &crate::behavior::BehaviorWindow {
+        &self.behavior_window
+    }
+
+    /// 最近完成的行为窗口（只读）。
+    pub fn last_behavior_window(&self) -> Option<&crate::behavior::BehaviorWindow> {
+        self.last_behavior_window.as_ref()
+    }
+
+    /// 发育模式参数（只读）。
+    pub fn dev_mode_params(&self) -> &crate::reproduction::DevModeParams {
+        &self.dev_mode
+    }
+
+    /// 育幼池（只读）。
+    pub fn broods(&self) -> &crate::reproduction::BroodPools {
+        &self.broods
+    }
+
+    /// 当前 R1 漏斗窗口（只读）。
+    pub fn funnel_window(&self) -> &crate::reproduction::FunnelWindow {
+        &self.funnel_window
+    }
+
+    /// 最近完成的 R1 漏斗窗口（只读）。
+    pub fn last_funnel_window(&self) -> Option<&crate::reproduction::FunnelWindow> {
+        self.last_funnel_window.as_ref()
+    }
+
+    /// R1 漏斗最小样本量（只读）。
+    pub fn funnel_min_sample_size(&self) -> u64 {
+        self.funnel_min_sample_size
+    }
+
+    /// R1 漏斗窗口长度（只读）。
+    pub fn funnel_window_ticks(&self) -> u64 {
+        self.funnel_window_ticks
+    }
+
+    /// 灾害状态（只读）。
+    pub fn disaster(&self) -> &crate::disaster::DisasterState {
+        &self.disaster
+    }
+
+    /// 灾害参数（只读）。
+    pub fn disaster_params(&self) -> &crate::disaster::DisasterParams {
+        &self.disaster_params
+    }
+
+    /// 世界播报（只读）。
+    pub fn broadcasts(&self) -> &crate::event::BroadcastLog {
+        &self.broadcasts
+    }
+
     /// 天气场（区域级，只读）。
     pub fn weather(&self) -> &crate::weather::WeatherField {
         &self.weather
@@ -635,6 +791,7 @@ impl World {
             + self.environment.total_soil_water()
             + self.environment.total_surface_water()
             + self.organisms.water_total()
+            + self.broods.total_water()
     }
 
     pub fn ledger(&self) -> &Ledger {
@@ -878,6 +1035,26 @@ impl World {
         for (archetype, n) in allocation {
             for _ in 0..n {
                 let genome = archetype.genome(&defaults);
+                // Stage 3：按 dev_mode 配置显式开启指定原型的有性路径，
+                // 不改变 Stage 1/2 默认原型（默认列表为空）。
+                let mut genome = genome;
+                if self.dev_mode.enabled
+                    && self
+                        .dev_mode
+                        .sexual_archetypes
+                        .iter()
+                        .any(|a| a == archetype.id())
+                {
+                    genome.modules.sexual_reproduction = true;
+                }
+                if self
+                    .dev_mode
+                    .viviparity_archetypes
+                    .iter()
+                    .any(|a| a == archetype.id())
+                {
+                    genome.modules.development_mode = cv_core::DevelopmentMode::Viviparity;
+                }
                 let phenotype = self.allometry.derive(&genome.core_traits, 1.0);
                 let mut placed = false;
                 for attempt in 0..256 {
@@ -960,9 +1137,16 @@ impl World {
         ElementTotals::new(
             self.environment.atmosphere_co2_c()
                 + pop.c
+                + self.broods.total_c()
                 + self.environment.total_detritus_c(),
-            self.environment.total_available_n() + pop.n + self.environment.total_detritus_n(),
-            self.environment.total_available_p() + pop.p + self.environment.total_detritus_p(),
+            self.environment.total_available_n()
+                + pop.n
+                + self.broods.total_n()
+                + self.environment.total_detritus_n(),
+            self.environment.total_available_p()
+                + pop.p
+                + self.broods.total_p()
+                + self.environment.total_detritus_p(),
         )
     }
 
@@ -971,6 +1155,7 @@ impl World {
         self.organisms
             .structural_energy_total(&self.ecology.energy_density)
             + self.organisms.energy_reserve_total()
+            + self.broods.total_energy()
             + self.environment.total_detritus_energy()
     }
 
@@ -1014,6 +1199,8 @@ impl World {
         }
 
         phase_log.push(TickPhase::TickEnd);
+        // 播报由事件日志幂等派生：灾害/灭绝等事件进入环形日志后自动生成。
+        self.broadcasts.sync(&self.events);
         let rollup_hash = tick_fingerprint(
             self.tick,
             &self.rng,
@@ -1087,6 +1274,13 @@ impl World {
             &self.weather,
             &self.dynamics.weather,
         );
+        // 灾害在天气之后叠加，只改动态层；阶段切换写事件，野火燃烧碎屑。
+        self.advance_disasters(astro.temperature_offset);
+        self.environment.apply_disaster_effects(
+            &self.disaster,
+            self.dynamics.weather.region_cells,
+        );
+        self.burn_wildfire();
         let boundary_in = self.water.settle(
             &mut self.environment,
             &self.geography,
@@ -1109,66 +1303,13 @@ impl World {
         1
     }
 
-    /// 环境阶段：推进个体年龄。
-    fn advance_age(&mut self) -> u32 {
-        let mut aged = 0u32;
-        for o in self.organisms.iter_mut() {
-            if o.is_alive() {
-                o.age_ticks += 1;
-                aged += 1;
-            }
-        }
-        aged
-    }
-
-    /// 生命阶段：生产者 → 消费者 → 分解者 → 死亡。
-    fn run_life(&mut self) -> u32 {
-        let mut changes = 0u32;
-        changes += producer::process_producers(
-            &mut self.organisms,
-            &mut self.environment,
-            &mut self.ledger,
-            &self.ecology,
-            &self.allometry,
-        )
-        .processed as u32;
-        changes += consumer::process_consumers(
-            &mut self.organisms,
-            &mut self.spatial,
-            &mut self.environment,
-            &mut self.ledger,
-            &self.ecology,
-            &self.allometry,
-        )
-        .processed as u32;
-        changes += decomposer::process_decomposers(
-            &mut self.organisms,
-            &mut self.environment,
-            &mut self.ledger,
-            &self.ecology,
-            &self.allometry,
-        )
-        .processed as u32;
-
-        // 繁殖：在死亡阶段之前，让新个体本 Tick 尚不参与摄食/繁殖判定。
-        let time = self.config.time_profile.clone();
-        let (repro_stats, births) = reproduction::process_reproduction(
-            &mut self.organisms,
-            &mut self.spatial,
-            &mut self.allocator,
-            self.rng.stream_mut(RngStreamId::Reproduction),
-            &self.environment,
-            &mut self.ledger,
-            &self.reproduction,
-            &self.ecology,
-            &self.allometry,
-            &time,
-            self.tick,
-            self.max_population,
-        );
-        changes += repro_stats.offspring_count as u32;
-        // 档案事务：出生记录与亲子边成对写入，失败直接中止（不静默丢档）。
-        for b in &births {
+    /// 写入出生档案、事件与最近出生缓存（即时出生与孵化共用）。
+    fn record_birth_records(
+        &mut self,
+        births: &[reproduction::BirthRecord],
+        offspring_this_tick: u64,
+    ) {
+        for b in births {
             let parents: Vec<OrganismId> = match b.parent_b {
                 Some(pb) => vec![b.parent_a, pb],
                 None => vec![b.parent_a],
@@ -1195,8 +1336,7 @@ impl World {
                     ),
                     Fact::count("parent_count", parents.len() as u64),
                 ],
-                // 关联因素：本 Tick 的繁殖漏斗计数，属同期统计，不构成因果。
-                vec![Fact::count("offspring_this_tick", repro_stats.offspring_count)],
+                vec![Fact::count("offspring_this_tick", offspring_this_tick)],
                 Vec::new(),
             );
         }
@@ -1205,8 +1345,441 @@ impl World {
             let drop_n = overflow.min(self.recent_births.len());
             self.recent_births.drain(0..drop_n);
         }
-        self.recent_births.extend(births);
+        self.recent_births.extend_from_slice(births);
+    }
+
+    /// 推进育幼池：妊娠每 Tick 支付额外维持代谢，到期孵化/分娩或失败回收。
+    fn advance_broods(&mut self) -> u32 {
+        if !self.dev_mode.enabled || self.broods.is_empty() {
+            return 0;
+        }
+        let ids: Vec<u64> = self.broods.iter().map(|b| b.brood_id).collect();
+        let time = self.config.time_profile.clone();
+        let mut births: Vec<reproduction::BirthRecord> = Vec::new();
+        let mut changes = 0u32;
+
+        for id in ids {
+            let Some(brood) = self.broods.get(id).cloned() else {
+                continue;
+            };
+            let cell = self.environment.cell_of_world(brood.x, brood.y);
+
+            // 妊娠：逐 Tick 支付额外维持代谢；支付不起或母体死亡即终止。
+            if brood.kind == reproduction::BroodKind::Pregnancy {
+                let mother = self.organisms.get(brood.parent_a).cloned();
+                let Some(mother) = mother.filter(|m| m.is_alive()) else {
+                    self.broods.remove(id);
+                    self.funnel_window.viviparity.gestation_fail_health += 1;
+                    self.recycle_brood(&brood, cell);
+                    continue;
+                };
+                let cost = if brood.due_tick > brood.start_tick {
+                    mother.phenotype.maintenance_e
+                        * (self.dev_mode.gestation_extra_maintenance - 1.0).max(0.0)
+                } else {
+                    0.0
+                };
+                if mother.energy_reserve < cost {
+                    self.broods.remove(id);
+                    self.funnel_window.viviparity.gestation_fail_energy += 1;
+                    self.recycle_brood(&brood, cell);
+                    continue;
+                }
+                if cost > 0.0 {
+                    if let Some(m) = self.organisms.get_mut(brood.parent_a) {
+                        m.energy_reserve -= cost;
+                    }
+                    self.ledger.energy.record_dissipation(cost);
+                }
+                if self.tick < brood.due_tick {
+                    continue;
+                }
+            } else if self.tick < brood.due_tick {
+                continue;
+            }
+
+            // 卵：温度/水分条件不满足则失败。
+            if brood.kind == reproduction::BroodKind::Egg {
+                let suitable = cell
+                    .map(|c| {
+                        let t = self.environment.ambient_temperature_at(c);
+                        let m = self.environment.ambient_moisture_at(c);
+                        t >= self.dev_mode.egg_min_temperature
+                            && t <= self.dev_mode.egg_max_temperature
+                            && m >= self.dev_mode.egg_min_moisture
+                    })
+                    .unwrap_or(false);
+                if !suitable {
+                    self.broods.remove(id);
+                    if cell.is_none() {
+                        self.funnel_window.oviparity.hatch_fail_lost += 1;
+                    } else if cell
+                        .map(|c| {
+                            let t = self.environment.ambient_temperature_at(c);
+                            t < self.dev_mode.egg_min_temperature
+                                || t > self.dev_mode.egg_max_temperature
+                        })
+                        .unwrap_or(false)
+                    {
+                        self.funnel_window.oviparity.hatch_fail_temperature += 1;
+                    } else {
+                        self.funnel_window.oviparity.hatch_fail_moisture += 1;
+                    }
+                    self.recycle_brood(&brood, cell);
+                    continue;
+                }
+            }
+
+            // 成功：把育幼池物质/能量/水转移给后代个体。
+            let Some(cell) = cell else {
+                self.broods.remove(id);
+                self.recycle_brood(&brood, None);
+                continue;
+            };
+            let count = brood.genomes.len().max(1) as f64;
+            let per_c = brood.mass_c / count;
+            let per_n = brood.mass_n / count;
+            let per_p = brood.mass_p / count;
+            let per_energy = brood.energy / count;
+            let per_water = brood.water / count;
+            // 结构能由体质量体现，额外储备 = 总能量 − 结构能。
+            let structural = per_c * self.ecology.energy_density.living_biomass;
+            let per_reserve = (per_energy - structural).max(0.0);
+            let stoich = self.ecology.stoichiometry.clone();
+            let mut produced = 0u32;
+            for genome in &brood.genomes {
+                let Ok(child_id) = self.allocator.allocate() else {
+                    break;
+                };
+                let phenotype = self.allometry.derive(&genome.core_traits, 1.0);
+                let total_mass = (per_c + per_n + per_p).max(0.0);
+                let child = crate::life::Organism::new(
+                    child_id,
+                    brood.parent_a,
+                    self.tick,
+                    brood.x,
+                    brood.y,
+                    total_mass,
+                    genome.clone(),
+                    phenotype,
+                    self.life_history.clone(),
+                    &time,
+                    &stoich,
+                    per_reserve,
+                    per_water,
+                );
+                self.organisms.insert(child);
+                let _ = self.spatial.insert(child_id, brood.x, brood.y);
+                births.push(reproduction::BirthRecord {
+                    tick: self.tick,
+                    child_id,
+                    mode: if brood.parent_b.is_some() {
+                        reproduction::ReproductionMode::Sexual
+                    } else {
+                        reproduction::ReproductionMode::Asexual
+                    },
+                    parent_a: brood.parent_a,
+                    parent_b: brood.parent_b,
+                    x: brood.x,
+                    y: brood.y,
+                    genome_hash: reproduction::genome_hash(genome),
+                });
+                produced += 1;
+            }
+            // 若分配器耗尽或容量截断，剩余物质进入碎屑，避免凭空消失。
+            if (produced as f64) < count {
+                let remaining = count - produced as f64;
+                let leftover = reproduction::Brood {
+                    mass_c: per_c * remaining,
+                    mass_n: per_n * remaining,
+                    mass_p: per_p * remaining,
+                    energy: per_energy * remaining,
+                    water: per_water * remaining,
+                    ..brood.clone()
+                };
+                self.recycle_brood(&leftover, Some(cell));
+            }
+            self.broods.remove(id);
+            match brood.kind {
+                reproduction::BroodKind::Egg => self.funnel_window.oviparity.hatched += 1,
+                reproduction::BroodKind::Pregnancy => {
+                    self.funnel_window.viviparity.delivered += 1
+                }
+            }
+            self.funnel_window.viable_offspring += produced as u64;
+            changes += produced;
+        }
+
+        self.record_birth_records(&births, births.len() as u64);
+        changes
+    }
+
+    /// 育幼失败：C/N/P 与能量进入同格碎屑，水回土壤/地表。
+    fn recycle_brood(&mut self, brood: &reproduction::Brood, cell: Option<usize>) {
+        let Some(cell) = cell else {
+            // 越界（理论上不会发生）：能量记耗散，水不可回收，物质记耗散不可行。
+            self.ledger.energy.record_dissipation(brood.energy.max(0.0));
+            return;
+        };
+        let detritus_energy = (brood.mass_c.max(0.0) * self.ecology.energy_density.detritus)
+            .min(brood.energy.max(0.0));
+        let dissipated = (brood.energy - detritus_energy).max(0.0);
+        if dissipated > 0.0 {
+            self.ledger.energy.record_dissipation(dissipated);
+        }
+        self.environment.add_detritus(
+            cell,
+            brood.mass_c,
+            brood.mass_n,
+            brood.mass_p,
+            detritus_energy,
+        );
+        let water = brood.water.max(0.0);
+        if water > 0.0 {
+            if self.environment.is_land_cell(cell) {
+                self.environment.soil_water_mut()[cell] += water;
+            } else {
+                self.environment.surface_water_mut()[cell] += water;
+            }
+        }
+    }
+
+    /// 推进灾害状态机并按需触发新灾害，阶段切换写入事件。
+    fn advance_disasters(&mut self, temperature_offset: f64) {
+        if !self.disaster_params.enabled {
+            return;
+        }
+        let side = self.weather.region_side().max(1);
+        let mut changes = self
+            .disaster
+            .advance(self.tick, &self.disaster_params, side);
+        if self
+            .tick
+            .saturating_sub(self.disaster.last_eval_tick())
+            >= self.disaster_params.eval_interval_ticks
+        {
+            let params = self.disaster_params;
+            let trigger = self
+                .disaster
+                .evaluate(
+                    self.tick,
+                    &params,
+                    self.rng.stream_mut(RngStreamId::Disaster),
+                    side,
+                    temperature_offset,
+                );
+            changes.extend(trigger);
+        }
+        for change in changes {
+            let region_cells = self.dynamics.weather.region_cells.max(1);
+            let rx = change.region % side;
+            let ry = change.region / side;
+            let cell = (
+                rx * region_cells + region_cells / 2,
+                ry * region_cells + region_cells / 2,
+            );
+            self.events.push(
+                change.tick,
+                EventKind::DisasterPhase,
+                Some(cell),
+                Vec::new(),
+                vec![
+                    Fact::category("disaster", change.kind.as_str()),
+                    Fact::category("phase", change.phase.as_str()),
+                    Fact::count("instance_id", change.instance_id),
+                    Fact::count("region", change.region as u64),
+                ],
+                Vec::new(),
+                Vec::new(),
+            );
+        }
+    }
+
+    /// 野火 Active 区域按比例燃烧碎屑：C 转大气、N/P 回可利用池、能量记耗散。
+    fn burn_wildfire(&mut self) {
+        if !self.disaster_params.enabled {
+            return;
+        }
+        let rc = self.dynamics.weather.region_cells.max(1);
+        let width = self.environment.width();
+        let height = self.environment.height();
+        for y in 0..height {
+            for x in 0..width {
+                if !self.disaster.wildfire_active_at(x, y, rc) {
+                    continue;
+                }
+                let cell = y as usize * width as usize + x as usize;
+                let (c, n, p, energy) = self.environment.take_detritus(
+                    cell,
+                    self.disaster_params.wildfire_burn_fraction,
+                    0.0,
+                );
+                if c <= 0.0 {
+                    continue;
+                }
+                self.environment.release_atmosphere_c(c);
+                self.environment.add_available_n(cell, n);
+                self.environment.add_available_p(cell, p);
+                if energy > 0.0 {
+                    self.ledger.energy.record_dissipation(energy);
+                }
+            }
+        }
+    }
+
+    /// 环境阶段：推进个体年龄。
+    fn advance_age(&mut self) -> u32 {
+        let mut aged = 0u32;
+        for o in self.organisms.iter_mut() {
+            if o.is_alive() {
+                o.age_ticks += 1;
+                aged += 1;
+            }
+        }
+        aged
+    }
+
+    /// 生命阶段：行为意图 → 生产者 → 消费者 → 分解者 → 死亡。
+    fn run_life(&mut self) -> u32 {
+        let mut changes = 0u32;
+        if self.behavior.enabled {
+            if self.tick >= self.behavior_window.window_end_tick {
+                let mut finished = std::mem::replace(
+                    &mut self.behavior_window,
+                    crate::behavior::BehaviorWindow::new(self.tick, &self.behavior),
+                );
+                finished.finish(&self.behavior);
+                self.last_behavior_window = Some(finished);
+            }
+            let stats = crate::behavior::plan_behaviors(
+                &mut self.organisms,
+                &self.spatial,
+                &self.environment,
+                &self.behavior,
+                self.tick,
+                &mut self.behavior_window,
+            );
+            changes += stats.switches;
+        }
+        changes += producer::process_producers(
+            &mut self.organisms,
+            &mut self.environment,
+            &mut self.ledger,
+            &self.ecology,
+            &self.allometry,
+        )
+        .processed as u32;
+        changes += consumer::process_consumers_with_behavior(
+            &mut self.organisms,
+            &mut self.spatial,
+            &mut self.environment,
+            &mut self.ledger,
+            &self.ecology,
+            &self.allometry,
+            Some(&self.behavior),
+        )
+        .processed as u32;
+        changes += decomposer::process_decomposers(
+            &mut self.organisms,
+            &mut self.environment,
+            &mut self.ledger,
+            &self.ecology,
+            &self.allometry,
+        )
+        .processed as u32;
+
+        // 繁殖：在死亡阶段之前，让新个体本 Tick 尚不参与摄食/繁殖判定。
+        let time = self.config.time_profile.clone();
+        // 容量上限必须把育幼池中的待出生后代计入，否则卵/妊娠会突破 POP-001。
+        let pending = self
+            .broods
+            .pending_offspring()
+            .min(u32::MAX as u64) as u32;
+        let effective_max = self.max_population.saturating_sub(pending);
+        let (mut repro_stats, births) = reproduction::process_reproduction(
+            &mut self.organisms,
+            &mut self.spatial,
+            &mut self.allocator,
+            self.rng.stream_mut(RngStreamId::Reproduction),
+            &self.environment,
+            &mut self.ledger,
+            &self.reproduction,
+            &self.ecology,
+            &self.allometry,
+            &time,
+            self.tick,
+            effective_max,
+        );
+
+        // 发育模式：把消费者/分解者的即时出生转为卵/妊娠育幼池。
+        let births = if self.dev_mode.enabled {
+            let (immediate, broods, deferred, external_seed) =
+                reproduction::defer_births_to_broods(
+                    &mut self.organisms,
+                    &mut self.spatial,
+                    births,
+                    &self.dev_mode,
+                    self.tick,
+                    self.ecology.energy_density.living_biomass,
+                );
+            if deferred > 0 {
+                repro_stats.offspring_count =
+                    repro_stats.offspring_count.saturating_sub(deferred);
+                repro_stats.sexual_births =
+                    repro_stats.sexual_births.saturating_sub(deferred);
+                repro_stats.funnel.born = repro_stats.funnel.born.saturating_sub(deferred);
+                repro_stats.funnel.conceived += deferred;
+            }
+            if external_seed > 0 {
+                self.funnel_window.external_seed += external_seed;
+            }
+            for brood in broods {
+                let kind = brood.kind;
+                self.broods.insert(brood);
+                match kind {
+                    reproduction::BroodKind::Egg => self.funnel_window.oviparity.laid += 1,
+                    reproduction::BroodKind::Pregnancy => {
+                        self.funnel_window.viviparity.pregnancies += 1
+                    }
+                }
+            }
+            immediate
+        } else {
+            births
+        };
+
+        // 第 6 阶段：窗口内出生、成熟后再次繁殖的亲代计数。
+        let window_start = self.funnel_window.window_start_tick;
+        for id in self.organisms.ids() {
+            if let Some(o) = self.organisms.get(id) {
+                if o.last_reproduction_tick == Some(self.tick)
+                    && o.birth_tick >= window_start
+                    && o.age_ticks >= o.maturity_ticks
+                {
+                    repro_stats.matured_and_reproduced += 1;
+                }
+            }
+        }
+
+        changes += repro_stats.offspring_count as u32;
+        self.record_birth_records(&births, repro_stats.offspring_count);
+        // 漏斗窗口：到窗口末提交，进行中的窗口可查询。
+        if self.tick >= self.funnel_window.window_end_tick {
+            let mut finished = std::mem::replace(
+                &mut self.funnel_window,
+                crate::reproduction::FunnelWindow::new(
+                    self.tick,
+                    self.funnel_window_ticks,
+                ),
+            );
+            finished.finish(self.funnel_min_sample_size);
+            self.last_funnel_window = Some(finished);
+        }
+        self.funnel_window.record_tick(&repro_stats);
         self.last_reproduction = Some(repro_stats);
+
+        // 孵化 / 分娩：到期育幼池转为个体或失败回收。
+        changes += self.advance_broods();
 
         let (mortality_stats, events) = mortality::process_mortality(
             &mut self.organisms,
@@ -1389,6 +1962,26 @@ impl World {
         h.write_u64(self.environment.dynamic_hash());
         h.write_u64(self.weather.state_hash());
         h.write_u64(self.water.state_hash());
+        h.write_u64(self.behavior_window.state_hash());
+        h.write_u64(
+            self.last_behavior_window
+                .as_ref()
+                .map(|w| w.state_hash())
+                .unwrap_or(0),
+        );
+        h.write_byte(u8::from(self.behavior.enabled));
+        h.write_u64(self.behavior.decision_interval_ticks);
+        h.write_f64(self.behavior.hysteresis_margin);
+        h.write_u64(self.broods.state_hash());
+        h.write_u64(self.funnel_window.state_hash());
+        h.write_u64(self.disaster.state_hash());
+        h.write_u64(self.broadcasts.state_hash());
+        h.write_u64(
+            self.last_funnel_window
+                .as_ref()
+                .map(|w| w.state_hash())
+                .unwrap_or(0),
+        );
         let totals = self.total_elements();
         h.write_f64(totals.c);
         h.write_f64(totals.n);
@@ -1691,6 +2284,23 @@ impl World {
         self.dynamics = state.dynamics;
         self.weather = state.weather;
         self.water = state.water;
+        self.behavior = state.behavior;
+        self.behavior_window = state.behavior_window;
+        self.last_behavior_window = state.last_behavior_window;
+        self.dev_mode = state.dev_mode;
+        self.broods = state.broods;
+        self.funnel_window = state.funnel_window;
+        self.last_funnel_window = state.last_funnel_window;
+        if state.funnel_min_sample_size > 0 {
+            self.funnel_min_sample_size = state.funnel_min_sample_size;
+        }
+        if state.funnel_window_ticks > 0 {
+            self.funnel_window_ticks = state.funnel_window_ticks;
+        }
+        self.disaster = state.disaster;
+        self.disaster_params = state.disaster_params;
+        self.broadcasts = state.broadcasts;
+        self.broadcasts.rebuild_indexes();
         self.ledger = state.ledger;
         self.organisms = state.organisms;
         self.archive = state.archive;

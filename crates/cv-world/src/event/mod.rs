@@ -23,6 +23,10 @@ use cv_core::hash::StableHasher;
 use cv_core::OrganismId;
 use serde::{Deserialize, Serialize};
 
+pub mod broadcast;
+
+pub use broadcast::{BroadcastItem, BroadcastLog};
+
 /// 事件默认保留上限。文档未给出该数值（见 `docs/stage-1-open-issues.md`），
 /// Stage 1 取与 `MAX_RECENT_BIRTHS` 同量级的保守值。
 pub const DEFAULT_MAX_EVENTS: usize = 4096;
@@ -40,6 +44,16 @@ pub enum EventKind {
     LedgerViolation,
     /// 出现负资源池。这是硬性不变量破坏，正常运行不应出现。
     NegativePool,
+    /// 灾害阶段切换（Stage 3）。
+    DisasterPhase,
+    /// 发育事件：卵批孵化/失败、分娩、妊娠终止（Stage 3）。
+    Development,
+    /// 重大种群崩溃（Stage 3，按配置阈值）。
+    PopulationCrash,
+    /// 区域恢复（Stage 3）。
+    RegionRecovery,
+    /// 家族灭绝（Stage 3，仅在 `confirmed_extinct` 时播报）。
+    FamilyExtinction,
 }
 
 impl EventKind {
@@ -49,15 +63,25 @@ impl EventKind {
             EventKind::Death => "death",
             EventKind::LedgerViolation => "ledger_violation",
             EventKind::NegativePool => "negative_pool",
+            EventKind::DisasterPhase => "disaster_phase",
+            EventKind::Development => "development",
+            EventKind::PopulationCrash => "population_crash",
+            EventKind::RegionRecovery => "region_recovery",
+            EventKind::FamilyExtinction => "family_extinction",
         }
     }
 
-    pub fn all() -> [EventKind; 4] {
+    pub fn all() -> [EventKind; 9] {
         [
             EventKind::Birth,
             EventKind::Death,
             EventKind::LedgerViolation,
             EventKind::NegativePool,
+            EventKind::DisasterPhase,
+            EventKind::Development,
+            EventKind::PopulationCrash,
+            EventKind::RegionRecovery,
+            EventKind::FamilyExtinction,
         ]
     }
 }

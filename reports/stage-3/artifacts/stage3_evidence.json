@@ -1,0 +1,352 @@
+{
+  "stage": "stage-3",
+  "sim_version": "0.3.0-stage3",
+  "schema_version": 3,
+  "seed": 12345,
+  "tick": 4440,
+  "alive": 620,
+  "dynamic_environment": true,
+  "env_curve_24h": [
+    {
+      "tick": 1,
+      "light": 0.0251953125,
+      "temperature": 0.5779022872175643,
+      "humidity": 0.6722377859021955,
+      "soil_water": 24.975,
+      "weather": "clear"
+    },
+    {
+      "tick": 61,
+      "light": 0.02515355536455308,
+      "temperature": 0.5507378019199684,
+      "humidity": 0.669972118850051,
+      "soil_water": 23.519868969637006,
+      "weather": "clear"
+    },
+    {
+      "tick": 121,
+      "light": 0.022714582182459687,
+      "temperature": 0.5616629283528152,
+      "humidity": 0.7364090542702234,
+      "soil_water": 22.159704761263193,
+      "weather": "wind"
+    },
+    {
+      "tick": 181,
+      "light": 0.024052297180281103,
+      "temperature": 0.5221912567929254,
+      "humidity": 0.639374315461282,
+      "soil_water": 20.594534317015302,
+      "weather": "cloudy"
+    },
+    {
+      "tick": 241,
+      "light": 0.016937009080929686,
+      "temperature": 0.4918216102980064,
+      "humidity": 0.7453610580975487,
+      "soil_water": 19.247697596215,
+      "weather": "thunderstorm"
+    },
+    {
+      "tick": 301,
+      "light": 0.013164388862820167,
+      "temperature": 0.5209934594028898,
+      "humidity": 0.7757927881843533,
+      "soil_water": 19.524071813790826,
+      "weather": "clear"
+    },
+    {
+      "tick": 361,
+      "light": 0.025333286529382677,
+      "temperature": 0.6238808334055823,
+      "humidity": 0.6779851041756978,
+      "soil_water": 19.454152593766935,
+      "weather": "clear"
+    },
+    {
+      "tick": 421,
+      "light": 0.08911929411573982,
+      "temperature": 0.649834436778163,
+      "humidity": 0.6841320756760232,
+      "soil_water": 18.138616290505826,
+      "weather": "snow"
+    },
+    {
+      "tick": 481,
+      "light": 0.11183469864422471,
+      "temperature": 0.443544483762653,
+      "humidity": 0.8264136376589124,
+      "soil_water": 18.198786129001846,
+      "weather": "wind"
+    },
+    {
+      "tick": 541,
+      "light": 0.2975273799446958,
+      "temperature": 0.701893028301442,
+      "humidity": 0.6719118440654908,
+      "soil_water": 17.9616905481628,
+      "weather": "cloudy"
+    },
+    {
+      "tick": 601,
+      "light": 0.2776260398556068,
+      "temperature": 0.7054548337666485,
+      "humidity": 0.7744882429535023,
+      "soil_water": 16.786514460461678,
+      "weather": "clear"
+    },
+    {
+      "tick": 661,
+      "light": 0.4418954845579811,
+      "temperature": 0.8009499626617927,
+      "humidity": 0.7216591605532129,
+      "soil_water": 15.95646069373561,
+      "weather": "snow"
+    },
+    {
+      "tick": 721,
+      "light": 0.32363784472200496,
+      "temperature": 0.6536763613121388,
+      "humidity": 0.8161071669475244,
+      "soil_water": 15.977564203575083,
+      "weather": "clear"
+    },
+    {
+      "tick": 781,
+      "light": 0.47877030297924916,
+      "temperature": 0.8988107991933283,
+      "humidity": 0.7122764109288426,
+      "soil_water": 15.742078069369171,
+      "weather": "clear"
+    },
+    {
+      "tick": 841,
+      "light": 0.40576371426429275,
+      "temperature": 0.8942723589690581,
+      "humidity": 0.7073626456220514,
+      "soil_water": 14.660049467179705,
+      "weather": "clear"
+    },
+    {
+      "tick": 901,
+      "light": 0.305236333192014,
+      "temperature": 0.9103841238664907,
+      "humidity": 0.7185174698587932,
+      "soil_water": 13.670207417119991,
+      "weather": "rain"
+    },
+    {
+      "tick": 961,
+      "light": 0.0904139463247726,
+      "temperature": 0.7734430991879492,
+      "humidity": 0.9774534247033511,
+      "soil_water": 14.210080358957407,
+      "weather": "cloudy"
+    },
+    {
+      "tick": 1021,
+      "light": 0.055977526345511966,
+      "temperature": 0.8173150922894652,
+      "humidity": 0.8393529064704356,
+      "soil_water": 14.749641806176179,
+      "weather": "clear"
+    },
+    {
+      "tick": 1081,
+      "light": 0.025093741443248208,
+      "temperature": 0.8601744006491545,
+      "humidity": 0.7084038094380909,
+      "soil_water": 13.935600856828328,
+      "weather": "cloudy"
+    },
+    {
+      "tick": 1141,
+      "light": 0.01906368508011612,
+      "temperature": 0.7667755778350931,
+      "humidity": 0.7493394918795442,
+      "soil_water": 13.11294314290335,
+      "weather": "cloudy"
+    },
+    {
+      "tick": 1201,
+      "light": 0.016998143279839933,
+      "temperature": 0.70424259356387,
+      "humidity": 0.7738158870234917,
+      "soil_water": 12.44412853293312,
+      "weather": "clear"
+    },
+    {
+      "tick": 1261,
+      "light": 0.025191375732421875,
+      "temperature": 0.7250159695922576,
+      "humidity": 0.6904717744765836,
+      "soil_water": 11.734218896403732,
+      "weather": "clear"
+    },
+    {
+      "tick": 1321,
+      "light": 0.024963043212890626,
+      "temperature": 0.6728471976237357,
+      "humidity": 0.6749478180785055,
+      "soil_water": 10.960425856944935,
+      "weather": "clear"
+    },
+    {
+      "tick": 1381,
+      "light": 0.0251953125,
+      "temperature": 0.6534192349438119,
+      "humidity": 0.6816774043679765,
+      "soil_water": 10.219658396350335,
+      "weather": "clear"
+    }
+  ],
+  "water": {
+    "total": 5322104.999999962,
+    "fluxes": {
+      "precipitation": 482350.1567336477,
+      "infiltration": 0.0,
+      "runoff": 0.0,
+      "evaporation": 506426.29590195604,
+      "transpiration": 25.501071734056534,
+      "drinking": 86.72427721771945,
+      "boundary_in": 0.0,
+      "boundary_out": 0.0,
+      "organism_release": 166.0
+    },
+    "residual": 7.174647166719675e-15
+  },
+  "ledger": {
+    "passes": true,
+    "energy_residual": 7.406493138135359e-15,
+    "element_residuals": [
+      [
+        "energy",
+        7.406493138135359e-15
+      ],
+      [
+        "carbon",
+        2.198047112138013e-13
+      ],
+      [
+        "nitrogen",
+        1.0158505093920601e-13
+      ],
+      [
+        "phosphorus",
+        3.91625395045963e-14
+      ],
+      [
+        "water",
+        7.174647166719675e-15
+      ]
+    ]
+  },
+  "weather_region_counts": {
+    "clear": 70,
+    "cloudy": 72,
+    "drought": 5,
+    "fog": 12,
+    "snow": 42,
+    "thunderstorm": 14,
+    "wind": 41
+  },
+  "funnel": {
+    "current": {
+      "window_start_tick": 4320,
+      "window_end_tick": 5760,
+      "sample_size": 74708,
+      "contact": 48929,
+      "eligible": 870,
+      "accepted": 507,
+      "fertilized": 218,
+      "viable_offspring": 312,
+      "reproductive_offspring": 0,
+      "failures": {
+        "immature": 41312,
+        "in_cooldown": 32526,
+        "parent_would_die": 242,
+        "no_mate": 363
+      },
+      "oviparity": {
+        "laid": 0,
+        "hatched": 0,
+        "hatch_fail_temperature": 0,
+        "hatch_fail_moisture": 0,
+        "hatch_fail_unfertilized": 0,
+        "hatch_fail_lost": 0
+      },
+      "viviparity": {
+        "pregnancies": 0,
+        "delivered": 0,
+        "gestation_fail_energy": 6,
+        "gestation_fail_health": 0,
+        "gestation_fail_disaster": 0
+      },
+      "external_seed": 0,
+      "coverage": "complete"
+    },
+    "last_completed": {
+      "window_start_tick": 2880,
+      "window_end_tick": 4320,
+      "sample_size": 485908,
+      "contact": 312550,
+      "eligible": 4587,
+      "accepted": 267,
+      "fertilized": 218,
+      "viable_offspring": 316,
+      "reproductive_offspring": 0,
+      "failures": {
+        "immature": 88468,
+        "in_cooldown": 392853,
+        "no_mate": 4320
+      },
+      "oviparity": {
+        "laid": 206,
+        "hatched": 0,
+        "hatch_fail_temperature": 0,
+        "hatch_fail_moisture": 0,
+        "hatch_fail_unfertilized": 0,
+        "hatch_fail_lost": 0
+      },
+      "viviparity": {
+        "pregnancies": 12,
+        "delivered": 0,
+        "gestation_fail_energy": 12,
+        "gestation_fail_health": 0,
+        "gestation_fail_disaster": 0
+      },
+      "external_seed": 312,
+      "coverage": "complete"
+    },
+    "failures": {
+      "immature": 41312,
+      "in_cooldown": 32526,
+      "no_mate": 363,
+      "parent_would_die": 242
+    }
+  },
+  "behavior": {
+    "samples": 4979,
+    "switches": 0,
+    "cooldown_hits": 0,
+    "failures": {}
+  },
+  "development": {
+    "active_broods": 418,
+    "pending_offspring": 418
+  },
+  "disaster": {
+    "active_instances": 2,
+    "phase_events": 32
+  },
+  "broadcast_items": 32,
+  "contour": {
+    "levels": 16,
+    "segments": 6415,
+    "generation_hash": 175535835106292348
+  },
+  "determinism": {
+    "same_seed_hash_equal": true,
+    "hash": 8423311055836022154
+  }
+}
