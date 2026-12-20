@@ -62,6 +62,8 @@ pub struct RuntimeConfig {
     pub density_bins: u32,
     pub layer_delta_max_ratio: f64,
     pub event_query_limit: usize,
+    /// 单帧个体上限（POP-001 口径）；超过部分不进入该帧，但模拟状态不受影响。
+    pub max_organisms_per_frame: usize,
     pub pedigree_default_generations: u32,
     pub pedigree_page_size: usize,
     pub pedigree_max_nodes: usize,
@@ -84,6 +86,7 @@ impl RuntimeConfig {
             density_bins: baseline.bridge.density_bins,
             layer_delta_max_ratio: baseline.bridge.layer_delta_max_ratio,
             event_query_limit: baseline.bridge.event_query_limit,
+            max_organisms_per_frame: baseline.bridge.max_organisms_per_frame.max(1) as usize,
             pedigree_default_generations: baseline.pedigree.default_generations,
             pedigree_page_size: baseline.pedigree.page_size,
             pedigree_max_nodes: baseline.pedigree.max_nodes,
@@ -335,6 +338,7 @@ fn empty_published(world: &World, cfg: &RuntimeConfig) -> Published {
             0,
             cfg.autosave_path.as_ref().map(|p| p.display().to_string()),
             None,
+            None,
         ),
         stats: collect_stats(world),
         stage: cv_bridge::stage::stage_info(world),
@@ -453,6 +457,7 @@ fn engine_loop(
     let mut last_iteration = Instant::now();
     let mut tick_accumulator = 0.0f64;
     let mut last_autosave_tick = world.tick();
+    let mut autosave_error: Option<String> = None;
     let mut fatal: Option<String> = None;
     let mut last_validation_ctx = ValidationContext {
         current_tick: world.tick(),
@@ -479,6 +484,15 @@ fn engine_loop(
                     );
                     if result.accepted {
                         last_seq = envelope.seq;
+                        // 载入快照后，与新世界绑定的运行时状态必须同步重置，
+                        // 否则 fatal 会永久阻止推进，趋势/采样/自动快照会按旧 Tick 计算。
+                        if matches!(envelope.command, EngineCommand::LoadSnapshot { .. }) {
+                            fatal = None;
+                            autosave_error = None;
+                            last_autosave_tick = world.tick();
+                            metrics.last_sample_tick = world.tick();
+                            metrics.trends.clear();
+                        }
                     }
                     last_result = Some(result.clone());
                     let _ = reply.send(result);
@@ -581,8 +595,16 @@ fn engine_loop(
         if cfg.autosave_interval_ticks > 0 {
             if let Some(path) = &cfg.autosave_path {
                 if world.tick().saturating_sub(last_autosave_tick) >= cfg.autosave_interval_ticks {
+                    // 无论成败都推进调度点，避免失败时每次迭代重试刷盘；
+                    // 失败原因进入发布状态，由 UI 显示（PRD §12 存档失败必须提示）。
                     last_autosave_tick = world.tick();
-                    let _ = cv_world::snapshot::save_snapshot(&world, path);
+                    autosave_error = match cv_world::snapshot::save_snapshot(&world, path) {
+                        Ok(_) => None,
+                        Err(err) => {
+                            eprintln!("自动快照失败: {err}");
+                            Some(err)
+                        }
+                    };
                 }
             }
         }
@@ -600,6 +622,7 @@ fn engine_loop(
                 last_query_ms,
                 commit_ms,
                 last_seq,
+                autosave_error.clone(),
                 fatal.clone(),
             );
         }
@@ -620,12 +643,14 @@ fn publish(
     last_query_ms: f64,
     last_commit_ms: f64,
     last_seq: u64,
+    autosave_error: Option<String>,
     fatal: Option<String>,
 ) {
     let header = FrameHeader::from_world(world, &metrics.metrics);
     let sprites: Vec<OrganismSprite> = world
         .organisms()
         .iter()
+        .take(cfg.max_organisms_per_frame)
         .map(OrganismSprite::from_organism)
         .collect();
     let frame = cv_bridge::encode_organisms(&header, &sprites);
@@ -649,6 +674,7 @@ fn publish(
         last_seq,
         0,
         cfg.autosave_path.as_ref().map(|p| p.display().to_string()),
+        autosave_error,
         fatal,
     );
     let mut published = shared.write().expect("发布锁中毒");

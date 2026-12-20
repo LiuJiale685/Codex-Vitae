@@ -8,6 +8,19 @@ import { WorldMap, type LayerFrame, type SpriteDto } from "./worldmap";
 
 type Json = Record<string, unknown>;
 
+interface UiConfig {
+  refresh_hz: number;
+  layer_refresh_hz: number;
+  initial_zoom: "global" | "region" | "habitat" | "organism";
+  event_page_size: number;
+  zoom: {
+    global_cells: number;
+    region_cells: number;
+    habitat_cells: number;
+    organism_perception_factor: number;
+  };
+}
+
 interface LaunchInfo {
   world_size_sbl: number;
   grid_size: number;
@@ -15,8 +28,23 @@ interface LaunchInfo {
   evidence_out: string | null;
   snapshot_loaded: string | null;
   config_path: string;
+  ui?: UiConfig;
   browser_only: boolean;
 }
+
+/** 基线缺省值（`config/stage2_baseline.json` 的 `ui`/`bridge` 段）。 */
+const DEFAULT_UI: UiConfig = {
+  refresh_hz: 10,
+  layer_refresh_hz: 1,
+  initial_zoom: "global",
+  event_page_size: 50,
+  zoom: {
+    global_cells: 128,
+    region_cells: 32,
+    habitat_cells: 12,
+    organism_perception_factor: 2,
+  },
+};
 
 interface StatusDto {
   tick: number;
@@ -32,6 +60,7 @@ interface StatusDto {
   last_command_seq: number;
   queued_commands: number;
   autosave_path: string | null;
+  autosave_error: string | null;
   fatal_error: string | null;
 }
 
@@ -191,6 +220,7 @@ interface PedigreeView {
 
 interface PedigreeSection {
   direction: string;
+  max_generations: number;
   groups: Array<{
     generation: number;
     nodes: Array<{ id: string; name: string; alive: boolean; trophic_mode: string; generation: number }>;
@@ -222,7 +252,10 @@ const state = {
   zoom: "global" as "global" | "region" | "habitat" | "organism",
   eventPage: null as EventPage | null,
   pedigree: null as PedigreeView | null,
-  pedigreeOffset: 0,
+  pedigreeGenerations: 3,
+  pedigreeOffsets: { ancestors: 0, descendants: 0 },
+  selectedCell: null as [number, number] | null,
+  lastLayerId: "",
   layerCatalogue: [] as LayerCatalogueItem[],
   layerTimer: 0,
   fps: 0,
@@ -353,6 +386,24 @@ function quantToValue(q: number, min: number, max: number): number {
   return min + (q / 65535) * (max - min);
 }
 
+/** 名称/事件事实来自玩家输入或快照，写入 innerHTML 前必须转义。 */
+function escapeHtml(text: unknown): string {
+  return String(text).replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      default:
+        return "&#39;";
+    }
+  });
+}
+
 // ---------------------------------------------------------------- 后端调用
 
 async function loadLaunch(): Promise<void> {
@@ -374,7 +425,21 @@ async function submit(command: Json): Promise<CommandResult> {
 }
 
 async function query(request: Json): Promise<Json> {
-  return (await invoke("query", { request })) as Json;
+  const res = (await invoke("query", { request })) as Json;
+  // 后端用正常 IPC 返回值携带错误：必须在这里统一抛错，
+  // 否则错误对象会被强转成 DTO，面板出现 undefined 异常而不是错误信息。
+  if (res && res.kind === "error") {
+    const message = (res.value as Json | null)?.message ?? "查询失败";
+    throw new Error(String(message));
+  }
+  return res;
+}
+
+/** 把查询错误写进指定面板，而不是让异常冒泡成未处理拒绝。 */
+function showQueryError(elementId: string, err: unknown): void {
+  const message = err instanceof Error ? err.message : String(err);
+  $(elementId).textContent = `查询失败：${message}`;
+  logLine(`ERR query ${elementId}: ${message}`);
 }
 
 /** 诊断日志：写入 reports/stage-2/artifacts/ui-run.log（不参与模拟）。 */
@@ -423,6 +488,10 @@ function renderPublished(pub: PublishedDto): void {
   if (s.fatal_error) {
     const el = $("cmd-stat");
     el.textContent = `模拟已停止：${s.fatal_error}`;
+    el.classList.add("warn");
+  } else if (s.autosave_error) {
+    const el = $("cmd-stat");
+    el.textContent = `自动快照失败：${s.autosave_error}`;
     el.classList.add("warn");
   }
 
@@ -547,7 +616,9 @@ function renderIndividual(ind: IndividualDto | null): void {
     ["行为目标", `${ind.behavior.status} — ${ind.behavior.note}`],
     ["Taxon", ind.taxon_status],
   ];
-  $("ind-body").innerHTML = rows.map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join("");
+  $("ind-body").innerHTML = rows
+    .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`)
+    .join("");
   $("ind-behavior").textContent = "提示：行为目标/失败原因属 Stage 4，当前为未实现占位。";
   $("ind-behavior").classList.add("warn");
 }
@@ -564,8 +635,8 @@ function renderEvents(page: EventPage): void {
       .map((e) => {
         const facts = e.observed.map((f) => `${f.label}=${f.value}`).join(" ");
         const cell = e.cell ? ` [${e.cell[0]},${e.cell[1]}]` : "";
-        return `<div class="event" data-id="${e.event_id}" data-entity="${e.entities[0] ?? ""}">
-          <span class="kind">${e.kind}</span> #${e.event_id} t${e.tick}${cell}<br/>${facts}
+        return `<div class="event" data-id="${escapeHtml(e.event_id)}" data-entity="${escapeHtml(e.entities[0] ?? "")}">
+          <span class="kind">${escapeHtml(e.kind)}</span> #${escapeHtml(e.event_id)} t${escapeHtml(e.tick)}${cell}<br/>${escapeHtml(facts)}
         </div>`;
       })
       .join("");
@@ -601,14 +672,14 @@ function renderPedigree(view: PedigreeView | null): void {
     if (!section) {
       return;
     }
-    sections.push(`<div class="gen"><div class="gen-head">${title}（${section.returned} 个节点）</div>`);
+    sections.push(`<div class="gen"><div class="gen-head">${escapeHtml(title)}（${section.returned} 个节点）</div>`);
     for (const group of section.groups) {
       sections.push(
-        `<div class="gen"><div class="gen-head">第 ${group.generation} 代</div>` +
+        `<div class="gen"><div class="gen-head">第 ${escapeHtml(group.generation)} 代</div>` +
           group.nodes
             .map(
               (n) =>
-                `<span class="node ${n.alive ? "" : "dead"}" data-id="${n.id}">${n.name}</span>`
+                `<span class="node ${n.alive ? "" : "dead"}" data-id="${escapeHtml(n.id)}">${escapeHtml(n.name)}</span>`
             )
             .join("") +
           `</div>`
@@ -617,7 +688,7 @@ function renderPedigree(view: PedigreeView | null): void {
     sections.push("</div>");
   };
   sections.push(
-    `<div class="gen"><div class="gen-head">${view.focus.name}（${view.family_status}）</div></div>`
+    `<div class="gen"><div class="gen-head">${escapeHtml(view.focus.name)}（${escapeHtml(view.family_status)}）</div></div>`
   );
   renderSection(view.ancestors, "祖先");
   renderSection(view.descendants, "后代");
@@ -631,14 +702,21 @@ function renderPedigree(view: PedigreeView | null): void {
     });
   });
   const parts: string[] = [`关系源：${view.relation_source}`];
-  const sec = view.descendants ?? view.ancestors;
-  if (sec) {
-    if (sec.truncated) {
-      parts.push(`已截断，可继续展开（offset ${sec.next_offset ?? "—"}）`);
-    }
-    if (sec.depth_limited) {
-      parts.push("代数上限已到，继续展开可获得更深一代");
-    }
+  const secs = [view.ancestors, view.descendants].filter(
+    (s): s is PedigreeSection => s !== null
+  );
+  const truncated = secs.some((s) => s.truncated);
+  const depthLimited = secs.some((s) => s.depth_limited);
+  const deepest = secs.reduce((acc, s) => Math.max(acc, s.max_generations ?? 0), 0);
+  parts.push(`当前 ${deepest} 代`);
+  if (truncated) {
+    parts.push("还有更多节点（继续展开翻页）");
+  }
+  if (depthLimited) {
+    parts.push("还有更深世代（继续展开加深代数）");
+  }
+  if (!truncated && !depthLimited) {
+    parts.push("已到已记录亲属末端");
   }
   $("ped-status").textContent = parts.join(" · ");
 }
@@ -663,7 +741,9 @@ function renderEnvCell(info: EnvCellDto | null): void {
     ["大气碳库(全局)", info.atmosphere_c.toFixed(2)],
     ["本格个体", info.organisms.toString()],
   ];
-  $("env-body").innerHTML = rows.map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join("");
+  $("env-body").innerHTML = rows
+    .map(([k, v]) => `<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b>`)
+    .join("");
 }
 
 function renderLegend(): void {
@@ -674,71 +754,150 @@ function renderLegend(): void {
     return;
   }
   const status = cat.status === "ok" ? "" : `（${cat.status}）`;
-  el.innerHTML = `图层 ${cat.ui_layer} · <b style="color:#d7e2ee">${cat.id}</b>${status}<br/>来源：${cat.source}<br/>单位：${cat.unit}`;
+  el.innerHTML = `图层 ${escapeHtml(cat.ui_layer)} · <b style="color:#d7e2ee">${escapeHtml(cat.id)}</b>${escapeHtml(status)}<br/>来源：${escapeHtml(cat.source)}<br/>单位：${escapeHtml(cat.unit)}`;
 }
 
 async function refreshCatalogue(): Promise<void> {
-  const res = await query({ kind: "layer_catalogue" });
-  state.layerCatalogue = (res.value ?? []) as LayerCatalogueItem[];
-  renderLegend();
-}
-
-async function selectIndividual(id: string): Promise<void> {
-  const res = await query({ kind: "individual", id });
-  const ind = (res.value ?? null) as IndividualDto | null;
-  renderIndividual(ind);
-  state.selectedId = ind ? ind.id : null;
-  if (state.map && ind) {
-    state.map.setSelection(BigInt(ind.id));
-  }
-  if (ind && state.zoom === "organism") {
-    state.map?.zoomToPreset("organism", ind.perception_radius_sbl ?? 5);
-  }
-  if (ind) {
-    await loadPedigree(id, true);
+  try {
+    const res = await query({ kind: "layer_catalogue" });
+    state.layerCatalogue = (res.value ?? []) as LayerCatalogueItem[];
+    renderLegend();
+  } catch (err) {
+    showQueryError("legend", err);
   }
 }
 
-async function loadPedigree(id: string, reset: boolean): Promise<void> {
+async function selectIndividual(
+  id: string,
+  options: { pedigree?: boolean; quiet?: boolean } = {}
+): Promise<void> {
+  try {
+    const res = await query({ kind: "individual", id });
+    const ind = (res.value ?? null) as IndividualDto | null;
+    renderIndividual(ind);
+    state.selectedId = ind ? ind.id : null;
+    if (state.map && ind) {
+      state.map.setSelection(BigInt(ind.id));
+    }
+    if (ind && state.zoom === "organism") {
+      state.map?.zoomToPreset("organism", ind.perception_radius_sbl ?? 5);
+    }
+    if (ind && options.pedigree !== false) {
+      await loadPedigree(id, "reset");
+    }
+  } catch (err) {
+    if (options.quiet) {
+      return;
+    }
+    showQueryError("ind-body", err);
+  }
+}
+
+type PedigreeMode = "reset" | "more" | "deeper";
+
+async function loadPedigree(id: string, mode: PedigreeMode): Promise<void> {
   const direction = ($("ped-direction") as HTMLSelectElement).value;
-  const generations = Number(($("ped-generations") as HTMLSelectElement).value);
-  const offset = reset ? 0 : state.pedigreeOffset;
-  const res = await query({
-    kind: "pedigree",
-    id,
-    direction,
-    generations,
-    offset,
-    alive_only: false,
-  });
-  const view = (res.value ?? null) as PedigreeView | null;
-  if (!view) {
-    renderPedigree(null);
+  const selected = Number(($("ped-generations") as HTMLSelectElement).value);
+  let generations: number;
+  if (mode === "reset") {
+    state.pedigreeGenerations = selected;
+    state.pedigreeOffsets = { ancestors: 0, descendants: 0 };
+    generations = selected;
+  } else if (mode === "deeper") {
+    // 加深代数必须回到第一页，否则旧 offset 会越过新深度的节点集。
+    state.pedigreeGenerations = Math.min(64, state.pedigreeGenerations + selected);
+    state.pedigreeOffsets = { ancestors: 0, descendants: 0 };
+    generations = state.pedigreeGenerations;
+  } else {
+    generations = state.pedigreeGenerations;
+  }
+  try {
+    const res = await query({
+      kind: "pedigree",
+      id,
+      direction,
+      generations,
+      ancestors_offset: state.pedigreeOffsets.ancestors,
+      descendants_offset: state.pedigreeOffsets.descendants,
+      alive_only: false,
+    });
+    const view = (res.value ?? null) as PedigreeView | null;
+    if (!view) {
+      renderPedigree(null);
+      return;
+    }
+    // 两个方向各自分页：一个方向翻页不能把另一个方向也跳过一页。
+    state.pedigreeOffsets = {
+      ancestors: view.ancestors?.next_offset ?? state.pedigreeOffsets.ancestors,
+      descendants: view.descendants?.next_offset ?? state.pedigreeOffsets.descendants,
+    };
+    renderPedigree(view);
+  } catch (err) {
+    showQueryError("ped-status", err);
+  }
+}
+
+/** “继续展开”：先翻页，翻完后再加深代数。 */
+function expandPedigree(): void {
+  if (!state.selectedId) {
     return;
   }
-  const sec = view.descendants ?? view.ancestors;
-  state.pedigreeOffset = sec?.next_offset ?? 0;
-  renderPedigree(view);
+  const sections = [state.pedigree?.ancestors, state.pedigree?.descendants].filter(
+    (s): s is PedigreeSection => !!s
+  );
+  if (sections.some((s) => s.truncated)) {
+    void loadPedigree(state.selectedId, "more");
+  } else if (sections.some((s) => s.depth_limited)) {
+    void loadPedigree(state.selectedId, "deeper");
+  } else {
+    $("ped-status").textContent = "已到已记录亲属末端，没有更深世代";
+  }
 }
 
 async function refreshEvents(): Promise<void> {
   const kind = ($("event-kind") as HTMLSelectElement).value;
   const entity = ($("event-entity") as HTMLInputElement).value.trim();
-  const res = await query({
-    kind: "events",
-    filter: {
-      since_event_id: 0,
-      kind: kind || null,
-      entity: entity || null,
-      limit: 60,
-    },
-  });
-  renderEvents((res.value ?? null) as EventPage);
+  const ui = state.launch?.ui ?? DEFAULT_UI;
+  try {
+    const res = await query({
+      kind: "events",
+      filter: {
+        since_event_id: 0,
+        kind: kind || null,
+        entity: entity || null,
+        limit: ui.event_page_size,
+      },
+    });
+    renderEvents((res.value ?? null) as EventPage);
+  } catch (err) {
+    showQueryError("event-list", err);
+  }
 }
 
 async function selectCell(x: number, y: number): Promise<void> {
-  const res = await query({ kind: "env_cell", x, y });
-  renderEnvCell((res.value ?? null) as EnvCellDto);
+  state.selectedCell = [x, y];
+  try {
+    const res = await query({ kind: "env_cell", x, y });
+    renderEnvCell((res.value ?? null) as EnvCellDto);
+  } catch (err) {
+    showQueryError("env-body", err);
+  }
+}
+
+/** 模拟继续推进时，档案/环境格必须跟着刷新，不能停留在点击那一刻。 */
+async function refreshSelection(): Promise<void> {
+  if (state.selectedId) {
+    await selectIndividual(state.selectedId, { pedigree: false, quiet: true });
+  }
+  const cell = state.selectedCell;
+  if (cell) {
+    try {
+      const res = await query({ kind: "env_cell", x: cell[0], y: cell[1] });
+      renderEnvCell((res.value ?? null) as EnvCellDto);
+    } catch {
+      // 自动刷新失败不覆盖已有面板；下一次轮询会重试。
+    }
+  }
 }
 
 // ---------------------------------------------------------------- 轮询与图层
@@ -795,24 +954,33 @@ async function startLayerLoop(evidence = false): Promise<void> {
         ? null
         : state.activeLayer;
   if (id === null) {
+    state.lastLayerId = "events";
     state.map?.clearEnv();
-    const res = await query({ kind: "events", filter: { limit: 200 } });
-    const page = (res.value ?? null) as EventPage;
-    // 用事件列表前端聚合格标记（事件环只有最近 4096 条）。
-    const counts = new Map<string, { cell: [number, number]; count: number; kinds: string[] }>();
-    for (const e of page.events) {
-      if (!e.cell) continue;
-      const key = `${e.cell[0]},${e.cell[1]}`;
-      const entry = counts.get(key) ?? { cell: e.cell, count: 0, kinds: [] };
-      entry.count += 1;
-      if (!entry.kinds.includes(e.kind)) entry.kinds.push(e.kind);
-      counts.set(key, entry);
+    try {
+      const res = await query({ kind: "events", filter: { limit: 200 } });
+      const page = (res.value ?? null) as EventPage | null;
+      // 用事件列表前端聚合格标记（事件环只有最近 4096 条）。
+      const counts = new Map<string, { cell: [number, number]; count: number; kinds: string[] }>();
+      for (const e of page?.events ?? []) {
+        if (!e.cell) continue;
+        const key = `${e.cell[0]},${e.cell[1]}`;
+        const entry = counts.get(key) ?? { cell: e.cell, count: 0, kinds: [] };
+        entry.count += 1;
+        if (!entry.kinds.includes(e.kind)) entry.kinds.push(e.kind);
+        counts.set(key, entry);
+      }
+      state.map?.setEventMarkers([...counts.values()]);
+    } catch (err) {
+      showQueryError("legend", err);
     }
-    state.map?.setEventMarkers([...counts.values()]);
     return;
   }
   state.map?.setEventMarkers([]);
-  const frame = await fetchLayer(id, evidence);
+  // 切换图层必须强制全量：后端增量是相对它自己的缓存生成的，
+  // 客户端刚换了底图时，套用增量会把 A 图层的变化画到 B 图层上。
+  const switched = state.lastLayerId !== id;
+  state.lastLayerId = id;
+  const frame = await fetchLayer(id, evidence || switched);
   if (frame) {
     state.map?.setLayer(frame);
     if (evidence) {
@@ -936,10 +1104,15 @@ function bindControls(): void {
     });
   });
   $("ped-query").addEventListener("click", () => {
-    if (state.selectedId) void loadPedigree(state.selectedId, true);
+    if (state.selectedId) void loadPedigree(state.selectedId, "reset");
   });
-  $("ped-more").addEventListener("click", () => {
-    if (state.selectedId) void loadPedigree(state.selectedId, false);
+  $("ped-more").addEventListener("click", () => expandPedigree());
+  // 方向或代数改变后重新展开，避免继续使用旧代数/旧分页。
+  $("ped-direction").addEventListener("change", () => {
+    if (state.selectedId) void loadPedigree(state.selectedId, "reset");
+  });
+  $("ped-generations").addEventListener("change", () => {
+    if (state.selectedId) void loadPedigree(state.selectedId, "reset");
   });
 }
 
@@ -985,6 +1158,7 @@ async function runEvidence(): Promise<void> {
   logLine(`evidence: warmup tick=${state.published?.status.tick ?? -1}`);
 
   // UI-001 四级缩放。
+  const zoomButtons = document.querySelectorAll<HTMLButtonElement>("#zoom-presets button");
   if (!state.selectedId) {
     const first = state.map?.firstOrganismId() ?? null;
     if (first !== null) {
@@ -994,6 +1168,7 @@ async function runEvidence(): Promise<void> {
   for (const kind of ["global", "region", "habitat", "organism"] as const) {
     progress(`zoom-${kind}`);
     state.zoom = kind;
+    zoomButtons.forEach((b) => b.classList.toggle("active", b.dataset.zoom === kind));
     const perception = state.selectedIndividual?.perception_radius_sbl ?? 5;
     state.map?.zoomToPreset(kind, perception);
     await sleep(500);
@@ -1034,6 +1209,7 @@ async function runEvidence(): Promise<void> {
       // 事件标记不是环境场，单独记录聚合结果与截断状态。
       state.activeLayer = id;
       layerButtons.forEach((b) => b.classList.toggle("active", b.dataset.layer === id));
+      renderLegend();
       await startLayerLoop(true);
       const res = await query({ kind: "events", filter: { limit: 200 } });
       const page = (res.value ?? null) as EventPage;
@@ -1060,6 +1236,7 @@ async function runEvidence(): Promise<void> {
     layerButtons.forEach((b) => b.classList.toggle("active", b.dataset.layer === id));
     await startLayerLoop(true);
     await refreshCatalogue();
+    renderLegend();
     await sleep(600);
     (ev.layers as Json[]).push({
       id,
@@ -1073,8 +1250,13 @@ async function runEvidence(): Promise<void> {
   }
 
   // UI-003 时间控制：暂停/单步/各倍率实测。
+  // 截图前回到全球视野并同步按钮/图例，避免沿用个体特写与上一个图层的说明。
+  state.zoom = "global";
+  zoomButtons.forEach((b) => b.classList.toggle("active", b.dataset.zoom === "global"));
+  state.map?.zoomToPreset("global");
   state.activeLayer = "terrain";
   layerButtons.forEach((b) => b.classList.toggle("active", b.dataset.layer === "terrain"));
+  renderLegend();
   await startLayerLoop(false);
   await submit({ type: "pause" });
   await sleep(600);
@@ -1139,11 +1321,18 @@ async function boot(): Promise<void> {
   logLine("boot: start");
   await loadLaunch();
   const launch = state.launch!;
+  const ui = launch.ui ?? DEFAULT_UI;
   logLine(`boot: launch_info ${JSON.stringify(launch)}`);
   const canvas = $("map-canvas") as HTMLCanvasElement;
+  const cellSbl = launch.world_size_sbl / launch.grid_size;
   const map = new WorldMap({
     worldSizeSbl: launch.world_size_sbl,
     gridSize: launch.grid_size,
+    zoomPresets: {
+      regionSpanSbl: ui.zoom.region_cells * cellSbl,
+      habitatSpanSbl: ui.zoom.habitat_cells * cellSbl,
+      organismPerceptionFactor: ui.zoom.organism_perception_factor,
+    },
     onSelectSprite: (id) => {
       if (id === null) {
         renderIndividual(null);
@@ -1156,11 +1345,16 @@ async function boot(): Promise<void> {
     onCameraChange: (info) => {
       const hud = $("map-hud");
       const chapter = `视野 ${info.spanCells.toFixed(1)} 格 · 中心 ${info.centerCells[0].toFixed(1)}, ${info.centerCells[1].toFixed(1)}`;
-      hud.textContent = `${chapter}\n1 格 = 10 SBL · 1280 × 1280 SBL${launch.snapshot_loaded ? `\n快照 ${launch.snapshot_loaded}` : ""}`;
+      hud.textContent = `${chapter}\n1 格 = ${cellSbl} SBL · ${launch.world_size_sbl} × ${launch.world_size_sbl} SBL${launch.snapshot_loaded ? `\n快照 ${launch.snapshot_loaded}` : ""}`;
     },
   });
   state.map = map;
   await map.init(canvas);
+  state.zoom = ui.initial_zoom;
+  document
+    .querySelectorAll<HTMLButtonElement>("#zoom-presets button")
+    .forEach((b) => b.classList.toggle("active", b.dataset.zoom === ui.initial_zoom));
+  map.zoomToPreset(ui.initial_zoom, 5);
   logLine("boot: map initialised");
 
   bindControls();
@@ -1171,10 +1365,16 @@ async function boot(): Promise<void> {
   await startLayerLoop(false);
   await refreshEvents();
   logLine("boot: panels initialised");
-  startPolling(100);
-  window.setInterval(() => void startLayerLoop(false), 1000);
+  const refreshMs = Math.max(20, 1000 / (ui.refresh_hz > 0 ? ui.refresh_hz : 10));
+  const layerMs = Math.max(200, 1000 / (ui.layer_refresh_hz > 0 ? ui.layer_refresh_hz : 1));
+  startPolling(refreshMs);
+  window.setInterval(() => void startLayerLoop(false), layerMs);
   // 事件面板低频自动刷新（事件环有界，只展示最近窗口）。
   window.setInterval(() => void refreshEvents(), 5000);
+  // 档案/环境格跟随模拟推进刷新（证据模式下由脚本控制，不自动刷新）。
+  if (!launch.evidence) {
+    window.setInterval(() => void refreshSelection(), layerMs);
+  }
 
   if (launch.evidence) {
     logLine("boot: starting evidence run");

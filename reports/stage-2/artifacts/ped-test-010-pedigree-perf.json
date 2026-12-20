@@ -17,22 +17,22 @@
           "page_size": 64,
           "samples": 20,
           "nodes_total": 40,
-          "query_ms_p50": 0.0704,
-          "query_ms_p95": 0.0772,
-          "query_ms_max": 0.1283
+          "query_ms_p50": 0.0694,
+          "query_ms_p95": 0.07830000000000001,
+          "query_ms_max": 0.1301
         },
         {
           "max_generations": 8,
           "page_size": 64,
           "samples": 20,
           "nodes_total": 40,
-          "query_ms_p50": 0.0688,
-          "query_ms_p95": 0.0711,
-          "query_ms_max": 0.0718
+          "query_ms_p50": 0.0693,
+          "query_ms_p95": 0.17300000000000001,
+          "query_ms_max": 0.19349999999999998
         }
       ],
-      "engine_query_ms": 0.0862,
-      "engine_last_commit_ms": 0.00009999999999999999,
+      "engine_query_ms": 0.0926,
+      "engine_last_commit_ms": 0.00019999999999999998,
       "engine_tick": 3000,
       "tick_stall_note": "查询只在两个 Tick 批次之间执行；提交点耗时见 engine_last_commit_ms"
     },
@@ -46,22 +46,22 @@
           "page_size": 64,
           "samples": 20,
           "nodes_total": 40,
-          "query_ms_p50": 0.3301,
-          "query_ms_p95": 0.374,
-          "query_ms_max": 0.4856
+          "query_ms_p50": 0.3272,
+          "query_ms_p95": 0.4031,
+          "query_ms_max": 0.4483
         },
         {
           "max_generations": 8,
           "page_size": 64,
           "samples": 20,
           "nodes_total": 40,
-          "query_ms_p50": 0.3346,
-          "query_ms_p95": 0.37070000000000003,
-          "query_ms_max": 0.44279999999999997
+          "query_ms_p50": 0.3285,
+          "query_ms_p95": 0.3392,
+          "query_ms_max": 0.3697
         }
       ],
-      "engine_query_ms": 0.5114,
-      "engine_last_commit_ms": 0.0003,
+      "engine_query_ms": 0.7696,
+      "engine_last_commit_ms": 0.0007,
       "engine_tick": 3000,
       "tick_stall_note": "查询只在两个 Tick 批次之间执行；提交点耗时见 engine_last_commit_ms"
     },
@@ -75,22 +75,22 @@
           "page_size": 64,
           "samples": 20,
           "nodes_total": 40,
-          "query_ms_p50": 0.4364,
-          "query_ms_p95": 0.5062000000000001,
-          "query_ms_max": 0.6386999999999999
+          "query_ms_p50": 0.6671,
+          "query_ms_p95": 0.7797000000000001,
+          "query_ms_max": 0.9074000000000001
         },
         {
           "max_generations": 8,
           "page_size": 64,
           "samples": 20,
           "nodes_total": 40,
-          "query_ms_p50": 0.4395,
-          "query_ms_p95": 0.4671,
-          "query_ms_max": 0.47
+          "query_ms_p50": 0.6929,
+          "query_ms_p95": 0.9068,
+          "query_ms_max": 1.093
         }
       ],
-      "engine_query_ms": 0.6930000000000001,
-      "engine_last_commit_ms": 0.0003,
+      "engine_query_ms": 0.9579,
+      "engine_last_commit_ms": 0.00009999999999999999,
       "engine_tick": 3000,
       "tick_stall_note": "查询只在两个 Tick 批次之间执行；提交点耗时见 engine_last_commit_ms"
     }

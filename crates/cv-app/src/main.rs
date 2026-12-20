@@ -30,6 +30,8 @@ struct AppState {
     snapshot_loaded: Option<String>,
     config_path: String,
     evidence: bool,
+    /// 观察界面参数（来自 `config/stage2_baseline.json` 的 `ui`/`bridge` 段）。
+    ui: Value,
 }
 
 #[derive(Debug, Default)]
@@ -108,6 +110,7 @@ async fn launch_info(state: State<'_, AppState>) -> Result<Value, String> {
         "evidence_out": state.evidence_out.as_ref().map(|p| p.display().to_string()),
         "snapshot_loaded": state.snapshot_loaded,
         "config_path": state.config_path,
+        "ui": state.ui,
         "browser_only": false,
     }))
 }
@@ -166,6 +169,14 @@ async fn query(state: State<'_, AppState>, request: Value) -> Result<Value, Stri
                     .and_then(|v| v.as_u64())
                     .map(|v| v as u32),
                 offset: request.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                ancestors_offset: request
+                    .get("ancestors_offset")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize),
+                descendants_offset: request
+                    .get("descendants_offset")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize),
                 page_size: request
                     .get("page_size")
                     .and_then(|v| v.as_u64())
@@ -375,6 +386,18 @@ fn main() {
         snapshot_loaded,
         config_path: config_path.display().to_string(),
         evidence: args.evidence,
+        ui: json!({
+            "refresh_hz": baseline.ui.refresh_hz,
+            "layer_refresh_hz": baseline.ui.layer_refresh_hz,
+            "initial_zoom": baseline.ui.initial_zoom.as_str(),
+            "event_page_size": baseline.ui.event_page_size,
+            "zoom": {
+                "global_cells": baseline.ui.zoom.global_cells,
+                "region_cells": baseline.ui.zoom.region_cells,
+                "habitat_cells": baseline.ui.zoom.habitat_cells,
+                "organism_perception_factor": baseline.ui.zoom.organism_perception_factor,
+            },
+        }),
     };
 
     tauri::Builder::default()

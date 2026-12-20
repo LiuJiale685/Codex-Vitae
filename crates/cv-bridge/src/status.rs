@@ -31,11 +31,14 @@ pub struct WorldStatus {
     pub queued_commands: usize,
     /// 自动快照路径（未启用为 None）。
     pub autosave_path: Option<String>,
+    /// 最近一次自动快照失败原因；成功后清空。UI 必须显示，不得静默忽略。
+    pub autosave_error: Option<String>,
     /// 引擎致命错误（例如账本不变量被破坏）。非空时模拟已停止推进。
     pub fatal_error: Option<String>,
 }
 
 /// 组装状态。
+#[allow(clippy::too_many_arguments)]
 pub fn status(
     world: &World,
     metrics: &RuntimeMetrics,
@@ -44,6 +47,7 @@ pub fn status(
     last_command_seq: u64,
     queued_commands: usize,
     autosave_path: Option<String>,
+    autosave_error: Option<String>,
     fatal_error: Option<String>,
 ) -> WorldStatus {
     let target_ticks = 60.0 * metrics.target_speed.max(0.0);
@@ -64,6 +68,7 @@ pub fn status(
         last_command_seq,
         queued_commands,
         autosave_path,
+        autosave_error,
         fatal_error,
     }
 }
@@ -152,7 +157,7 @@ mod tests {
             actual_ticks_per_sec: 1000.0,
             ..Default::default()
         };
-        let s = status(&world, &metrics, false, "main", 3, 0, None, None);
+        let s = status(&world, &metrics, false, "main", 3, 0, None, None, None);
         assert_eq!(s.target_speed, 100.0);
         assert_eq!(s.actual_ticks_per_sec, 1000.0);
         assert!(!s.speed_saturated, "100x 目标 6000 Tick/s，实测 1000 未跑满");

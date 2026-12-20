@@ -39,6 +39,12 @@ export interface WorldMapOptions {
   worldSizeSbl: number;
   /** 环境网格边长（128）。 */
   gridSize: number;
+  /** 缩放预设（来自 Stage 2 基线 `ui.zoom`）。 */
+  zoomPresets?: {
+    regionSpanSbl: number;
+    habitatSpanSbl: number;
+    organismPerceptionFactor: number;
+  };
   onSelectSprite?: (id: bigint | null) => void;
   onSelectCell?: (x: number, y: number) => void;
   onCameraChange?: (info: { spanCells: number; centerCells: [number, number] }) => void;
@@ -125,6 +131,11 @@ export class WorldMap {
     this.drawSelection();
     this.attachInput(canvas);
     this.applyCamera();
+    // Pixi 的 resizeTo 只调整 renderer；窗口变化后必须重新应用相机，
+    // 否则全球视野会被裁切或 HUD 一直显示旧画布尺寸。
+    window.addEventListener("resize", () => {
+      window.requestAnimationFrame(() => this.applyCamera());
+    });
   }
 
   get viewWidthCells(): number {
@@ -263,23 +274,26 @@ export class WorldMap {
       .stroke({ width: 1.6 / scale, color: 0xffffff, alpha: 0.9 });
   }
 
-  /** 四级缩放预设；`organismPerceptionSbl` 由个体面板提供。 */
+  /** 四级缩放预设；视野宽度来自基线 `ui.zoom`，`organismPerceptionSbl` 由个体面板提供。 */
   zoomToPreset(kind: "global" | "region" | "habitat" | "organism", organismPerceptionSbl?: number): void {
+    const presets = this.opts.zoomPresets;
     switch (kind) {
       case "global":
         this.spanSbl = this.worldSizeSbl;
         this.center = { x: this.worldSizeSbl / 2, y: this.worldSizeSbl / 2 };
         break;
       case "region":
-        this.spanSbl = 320;
+        this.spanSbl = presets?.regionSpanSbl ?? 320;
         break;
       case "habitat":
-        this.spanSbl = 120;
+        this.spanSbl = presets?.habitatSpanSbl ?? 120;
         break;
       case "organism": {
         const focus = this.sprites.find((s) => s.id === this.selectedId) ?? null;
-        const radius = Math.max(20, (organismPerceptionSbl ?? 5) * 2 * 2);
-        this.spanSbl = Math.max(40, radius);
+        const factor = presets?.organismPerceptionFactor ?? 2;
+        // 视野 = 系数 × 感知半径（VIEW-004）；40 SBL（4 格）是可读性下界，
+        // 否则小感知个体的特写会缩到不足一格，截图与观察都失去上下文。
+        this.spanSbl = Math.max(40, (organismPerceptionSbl ?? 5) * factor);
         if (focus) {
           this.center = { x: focus.x, y: focus.y };
         }
@@ -370,6 +384,8 @@ export class WorldMap {
     if (!frame.values) {
       return;
     }
+    // 地形与其它图层互斥：切回地形时必须移除环境覆盖层，避免旧图层数据残留。
+    this.clearEnv();
     const size = this.gridSize;
     if (!this.terrainCanvas) {
       this.terrainCanvas = document.createElement("canvas");
@@ -405,6 +421,11 @@ export class WorldMap {
     if (!frame.values && !frame.changes) {
       return;
     }
+    // 增量帧也必须带网格宽高；缺失说明协议异常，直接丢弃而不是按 128 猜。
+    if (!frame.width || !frame.height) {
+      console.warn("环境图层帧缺少宽高，已丢弃", frame.id);
+      return;
+    }
     const size = this.gridSize;
     if (!this.envCanvas) {
       this.envCanvas = document.createElement("canvas");
@@ -414,8 +435,16 @@ export class WorldMap {
       ctx.clearRect(0, 0, size, size);
     }
     const ctx = this.envCanvas.getContext("2d")!;
-    const gridW = frame.width || size;
-    const gridH = frame.height || size;
+    // 切换环境图层时清空共用画布：后端增量相对自己的缓存，不能叠到别的图层底图上。
+    if (this.envId !== "" && this.envId !== frame.id) {
+      ctx.clearRect(0, 0, size, size);
+      if (this.envSprite) {
+        this.envSprite.destroy({ texture: true });
+        this.envSprite = null;
+      }
+    }
+    const gridW = frame.width;
+    const gridH = frame.height;
     const invert = this.invertFor(frame.id);
     const paint = (index: number, quantized: number) => {
       const x = index % gridW;
@@ -466,6 +495,10 @@ export class WorldMap {
   }
 
   clearEnv(): void {
+    if (this.envCanvas) {
+      const size = this.gridSize;
+      this.envCanvas.getContext("2d")?.clearRect(0, 0, size, size);
+    }
     if (this.envSprite) {
       this.envSprite.destroy({ texture: true });
       this.envSprite = null;

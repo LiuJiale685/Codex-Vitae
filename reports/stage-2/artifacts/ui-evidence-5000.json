@@ -2,7 +2,7 @@
   "gate": "UI-001 / UI-002 / UI-003 / PERF-VIS-001",
   "captured_by": "app-evidence-script",
   "profile": "release",
-  "started_at_utc": "2026-12-19T20:14:34.379Z",
+  "started_at_utc": "2026-12-19T23:59:35.768Z",
   "zoom": [
     {
       "preset": "global",
@@ -60,11 +60,11 @@
           "height": 128,
           "min": 0,
           "max": 8,
-          "data_version": "7408851014558904978",
+          "data_version": "6285846082611672435",
           "samples": {
             "10,10": 0,
-            "64,64": 8,
-            "100,30": 4.571480888075074
+            "64,64": 6.999984740978103,
+            "100,30": 4.000061036087587
           }
         }
       ],
@@ -143,12 +143,12 @@
           "width": 128,
           "height": 128,
           "min": 0,
-          "max": 245.13462829589844,
-          "data_version": "12762300476755454767",
+          "max": 246.99679565429688,
+          "data_version": "14225291289461395863",
           "samples": {
             "10,10": 0,
-            "64,64": 67.99881601878596,
-            "100,30": 67.99881601878596
+            "64,64": 69.8495706700402,
+            "100,30": 69.8495706700402
           }
         }
       ],
@@ -171,12 +171,12 @@
           "width": 128,
           "height": 128,
           "min": 0,
-          "max": 28.751169204711914,
-          "data_version": "15407625064786458243",
+          "max": 28.941438674926758,
+          "data_version": "12284876191144968645",
           "samples": {
             "10,10": 0,
-            "64,64": 20.000126675889323,
-            "100,30": 20.000126675889323
+            "64,64": 19.999998088198414,
+            "100,30": 19.999998088198414
           }
         }
       ],
@@ -199,12 +199,12 @@
           "width": 128,
           "height": 128,
           "min": 0,
-          "max": 5.16682243347168,
-          "data_version": "16695312033229202348",
+          "max": 5.192192077636719,
+          "data_version": "14448940632317320784",
           "samples": {
             "10,10": 0,
-            "64,64": 3.9999807150711173,
-            "100,30": 3.9999807150711173
+            "64,64": 3.9999725554840166,
+            "100,30": 3.9999725554840166
           }
         }
       ],
@@ -228,7 +228,7 @@
           "height": 8,
           "min": 0,
           "max": 246,
-          "data_version": "13042299830878366613",
+          "data_version": "15135289525647979614",
           "samples": {}
         }
       ],
@@ -240,107 +240,107 @@
       "catalogue": null,
       "decoded": {
         "event_count": 200,
-        "total_recorded": 451,
-        "buffered": 451,
+        "total_recorded": 471,
+        "buffered": 471,
         "history_truncated": false,
-        "marker_cells": 97
+        "marker_cells": 143
       },
-      "legend": "图层 5 · producer_density来源：aggregate:organisms.position → density_bins单位：individuals_per_bin"
+      "legend": ""
     }
   ],
   "time_control": [
     {
       "action": "pause_then_step",
-      "tick_before": 1360,
-      "tick_after_step": 1361,
+      "tick_before": 1397,
+      "tick_after_step": 1398,
       "step_delta": 1
     },
     {
       "action": "measure_speed",
       "target_speed": 1,
-      "measured_ticks_per_sec": 61,
-      "reported_actual_ticks_per_sec": 60,
+      "measured_ticks_per_sec": 56.666666666666664,
+      "reported_actual_ticks_per_sec": 61,
       "speed_saturated": true,
-      "render_fps_avg": 132.252184372977,
-      "p50_ms": 5.7478,
-      "p95_ms": 7.5133,
-      "tick_from": 1411,
-      "tick_to": 1594
+      "render_fps_avg": 131.59886257868146,
+      "p50_ms": 6.2517,
+      "p95_ms": 9.0249,
+      "tick_from": 1455,
+      "tick_to": 1625
     },
     {
       "action": "measure_speed",
       "target_speed": 5,
-      "measured_ticks_per_sec": 180,
-      "reported_actual_ticks_per_sec": 193,
+      "measured_ticks_per_sec": 187.66666666666666,
+      "reported_actual_ticks_per_sec": 195,
       "speed_saturated": false,
-      "render_fps_avg": 130.71253806061415,
-      "p50_ms": 5.0241,
-      "p95_ms": 5.4563,
-      "tick_from": 1803,
-      "tick_to": 2343
+      "render_fps_avg": 130.67021958826876,
+      "p50_ms": 4.8073999999999995,
+      "p95_ms": 5.420999999999999,
+      "tick_from": 1842,
+      "tick_to": 2405
     },
     {
       "action": "measure_speed",
       "target_speed": 10,
-      "measured_ticks_per_sec": 168,
-      "reported_actual_ticks_per_sec": 166,
+      "measured_ticks_per_sec": 178,
+      "reported_actual_ticks_per_sec": 167,
       "speed_saturated": false,
-      "render_fps_avg": 130.52291723197789,
-      "p50_ms": 5.6713,
-      "p95_ms": 6.2013,
-      "tick_from": 2687,
-      "tick_to": 3191
+      "render_fps_avg": 130.320814370615,
+      "p50_ms": 5.5561,
+      "p95_ms": 6.2316,
+      "tick_from": 2732,
+      "tick_to": 3266
     },
     {
       "action": "measure_speed",
       "target_speed": 50,
-      "measured_ticks_per_sec": 167.66666666666666,
-      "reported_actual_ticks_per_sec": 173,
+      "measured_ticks_per_sec": 174.66666666666666,
+      "reported_actual_ticks_per_sec": 175,
       "speed_saturated": false,
-      "render_fps_avg": 130.6473160914542,
-      "p50_ms": 5.5445,
-      "p95_ms": 6.0701,
-      "tick_from": 3484,
-      "tick_to": 3987
+      "render_fps_avg": 130.36855613297803,
+      "p50_ms": 5.3445,
+      "p95_ms": 5.8741,
+      "tick_from": 3552,
+      "tick_to": 4076
     },
     {
       "action": "measure_speed",
       "target_speed": 100,
       "measured_ticks_per_sec": 175,
-      "reported_actual_ticks_per_sec": 182,
+      "reported_actual_ticks_per_sec": 184,
       "speed_saturated": false,
-      "render_fps_avg": 130.96929998941323,
-      "p50_ms": 5.3552,
-      "p95_ms": 5.8417,
-      "tick_from": 4248,
-      "tick_to": 4773
+      "render_fps_avg": 130.32232520550994,
+      "p50_ms": 5.168,
+      "p95_ms": 5.7381,
+      "tick_from": 4364,
+      "tick_to": 4889
     }
   ],
   "screenshots_schedule": [
     {
       "name": "zoom-global",
       "note": "视野 128.00 格",
-      "elapsed_ms": 11071
+      "elapsed_ms": 11084
     },
     {
       "name": "zoom-region",
       "note": "视野 32.00 格",
-      "elapsed_ms": 12483
+      "elapsed_ms": 12489
     },
     {
       "name": "zoom-habitat",
       "note": "视野 12.00 格",
-      "elapsed_ms": 13885
+      "elapsed_ms": 13892
     },
     {
       "name": "zoom-organism",
       "note": "视野 4.00 格",
-      "elapsed_ms": 15300
+      "elapsed_ms": 15296
     },
     {
       "name": "layer-terrain",
       "note": "1 地形底图",
-      "elapsed_ms": 16824
+      "elapsed_ms": 16814
     },
     {
       "name": "layer-temperature",
@@ -355,59 +355,59 @@
     {
       "name": "layer-carbon",
       "note": "4C 碳",
-      "elapsed_ms": 21382
+      "elapsed_ms": 21385
     },
     {
       "name": "layer-nitrogen",
       "note": "4N 氮",
-      "elapsed_ms": 22902
+      "elapsed_ms": 22900
     },
     {
       "name": "layer-phosphorus",
       "note": "4P 磷",
-      "elapsed_ms": 24418
+      "elapsed_ms": 24424
     },
     {
       "name": "layer-producer_density",
       "note": "5 功能群密度",
-      "elapsed_ms": 25938
+      "elapsed_ms": 25931
     },
     {
       "name": "layer-events",
       "note": "6 事件标记",
-      "elapsed_ms": 26857
+      "elapsed_ms": 26850
     },
     {
       "name": "speed-1x",
-      "note": "目标 1x / 实际 60 Tick/s",
-      "elapsed_ms": 32797
+      "note": "目标 1x / 实际 61 Tick/s",
+      "elapsed_ms": 32803
     },
     {
       "name": "speed-5x",
-      "note": "目标 5x / 实际 193 Tick/s",
-      "elapsed_ms": 37406
+      "note": "目标 5x / 实际 195 Tick/s",
+      "elapsed_ms": 37423
     },
     {
       "name": "speed-10x",
-      "note": "目标 10x / 实际 166 Tick/s",
-      "elapsed_ms": 42045
+      "note": "目标 10x / 实际 167 Tick/s",
+      "elapsed_ms": 42038
     },
     {
       "name": "speed-50x",
-      "note": "目标 50x / 实际 173 Tick/s",
-      "elapsed_ms": 46697
+      "note": "目标 50x / 实际 175 Tick/s",
+      "elapsed_ms": 46691
     },
     {
       "name": "speed-100x",
-      "note": "目标 100x / 实际 182 Tick/s",
-      "elapsed_ms": 51316
+      "note": "目标 100x / 实际 184 Tick/s",
+      "elapsed_ms": 51317
     }
   ],
   "last_step": "final-write",
-  "finished_at_utc": "2026-12-19T20:15:26.130Z",
+  "finished_at_utc": "2026-12-20T00:00:27.519Z",
   "published_after": {
-    "tick": 4893,
+    "tick": 5009,
     "population": 5000,
-    "events_total": 5718
+    "events_total": 5838
   }
 }

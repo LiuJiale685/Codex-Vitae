@@ -58,6 +58,12 @@ pub struct PedigreeRequest {
     pub generations: Option<u32>,
     /// 分页偏移（按 (代数, ID) 升序）。
     pub offset: usize,
+    /// 祖先方向的分页偏移；`None` 时沿用 `offset`。
+    #[serde(default)]
+    pub ancestors_offset: Option<usize>,
+    /// 后代方向的分页偏移；`None` 时沿用 `offset`。
+    #[serde(default)]
+    pub descendants_offset: Option<usize>,
     /// 单页最大节点数；`None` 用配置 `pedigree.page_size`。
     pub page_size: Option<usize>,
     pub alive_only: bool,
@@ -69,6 +75,8 @@ impl Default for PedigreeRequest {
             direction: "both".to_string(),
             generations: None,
             offset: 0,
+            ancestors_offset: None,
+            descendants_offset: None,
             page_size: None,
             alive_only: false,
         }
@@ -103,11 +111,13 @@ pub fn pedigree_view(
     let focus = crate::individual::id_name(world, id)?;
     let generations = req.generations.unwrap_or(default_generations).max(1);
     let limit = req.page_size.unwrap_or(page_size).clamp(1, max_nodes.max(1));
-    let query = PedigreeQuery {
+    let ancestors_offset = req.ancestors_offset.unwrap_or(req.offset);
+    let descendants_offset = req.descendants_offset.unwrap_or(req.offset);
+    let query = |offset: usize| PedigreeQuery {
         max_generations: generations,
         max_nodes: limit,
         alive_only: req.alive_only,
-        offset: req.offset,
+        offset,
     };
 
     let want_ancestors = req.direction == "ancestors" || req.direction == "both";
@@ -116,14 +126,25 @@ pub fn pedigree_view(
     let ancestors = want_ancestors.then(|| {
         let result = world
             .archive()
-            .ancestors(id, &query, |probe| world.organisms().get(probe).is_some());
-        build_section(world, "ancestors", generations, limit, req.offset, &result)
+            .ancestors(id, &query(ancestors_offset), |probe| {
+                world.organisms().get(probe).is_some()
+            });
+        build_section(world, "ancestors", generations, limit, ancestors_offset, &result)
     });
     let descendants = want_descendants.then(|| {
         let result = world
             .archive()
-            .descendants(id, &query, |probe| world.organisms().get(probe).is_some());
-        build_section(world, "descendants", generations, limit, req.offset, &result)
+            .descendants(id, &query(descendants_offset), |probe| {
+                world.organisms().get(probe).is_some()
+            });
+        build_section(
+            world,
+            "descendants",
+            generations,
+            limit,
+            descendants_offset,
+            &result,
+        )
     });
 
     let direct_parents: Vec<IdName> = world
@@ -298,6 +319,85 @@ mod tests {
             .flat_map(|g| g.nodes.iter().map(|n| n.id.clone()))
             .collect();
         assert!(a.iter().all(|id| !b.contains(id)));
+    }
+
+    #[test]
+    fn per_direction_offsets_are_independent() {
+        // 双向查询时，后代的分页偏移不能把祖先也推进一页。
+        let world = grown_world(8000);
+        let parent = find_parent(&world);
+        let second = pedigree_view(
+            &world,
+            parent,
+            &PedigreeRequest {
+                direction: "both".to_string(),
+                page_size: Some(2),
+                ancestors_offset: Some(0),
+                descendants_offset: Some(2),
+                ..Default::default()
+            },
+            6,
+            2,
+            256,
+        )
+        .unwrap();
+        let descendants = second.descendants.unwrap();
+        let expected = pedigree_view(
+            &world,
+            parent,
+            &PedigreeRequest {
+                direction: "descendants".to_string(),
+                page_size: Some(2),
+                offset: 2,
+                ..Default::default()
+            },
+            6,
+            2,
+            256,
+        )
+        .unwrap()
+        .descendants
+        .unwrap();
+        let actual_ids: Vec<String> = descendants
+            .groups
+            .iter()
+            .flat_map(|g| g.nodes.iter().map(|n| n.id.clone()))
+            .collect();
+        let expected_ids: Vec<String> = expected
+            .groups
+            .iter()
+            .flat_map(|g| g.nodes.iter().map(|n| n.id.clone()))
+            .collect();
+        assert_eq!(actual_ids, expected_ids);
+        // 祖先方向仍从 offset 0 开始（不受后代 offset 影响）。
+        let ancestors_expected = pedigree_view(
+            &world,
+            parent,
+            &PedigreeRequest {
+                direction: "ancestors".to_string(),
+                page_size: Some(2),
+                ..Default::default()
+            },
+            6,
+            2,
+            256,
+        )
+        .unwrap()
+        .ancestors
+        .unwrap();
+        let ancestor_ids: Vec<String> = second
+            .ancestors
+            .unwrap()
+            .groups
+            .iter()
+            .flat_map(|g| g.nodes.iter().map(|n| n.id.clone()))
+            .collect();
+        let ancestor_expected_ids: Vec<String> = ancestors_expected
+            .groups
+            .iter()
+            .flat_map(|g| g.nodes.iter().map(|n| n.id.clone()))
+            .collect();
+        assert_eq!(ancestor_ids, ancestor_expected_ids);
     }
 
     #[test]

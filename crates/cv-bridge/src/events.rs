@@ -81,7 +81,9 @@ pub fn query_events(world: &World, filter: &EventFilter) -> EventPage {
         .and_then(|text| crate::types::parse_id(text).ok());
     let mut events: Vec<EventDto> = Vec::new();
     let records = world.events().records();
-    for record in records.iter().rev() {
+    // 从最旧的未读事件开始扫描：超过 limit 时也必须返回「最旧的一段」，
+    // 否则调用方推进游标后会永久漏掉中间事件。
+    for record in records.iter() {
         if record.event_id <= filter.since_event_id {
             continue;
         }
@@ -115,8 +117,6 @@ pub fn query_events(world: &World, filter: &EventFilter) -> EventPage {
             break;
         }
     }
-    // 统一按 event_id 升序输出，便于 UI 增量追加。
-    events.reverse();
     let total = world.events().total_recorded();
     let buffered = records.len();
     EventPage {
@@ -274,6 +274,43 @@ mod tests {
             },
         );
         assert!(next.events.iter().all(|e| e.event_id > last_id));
+    }
+
+    #[test]
+    fn limit_returns_oldest_unread_segment() {
+        // 新增事件数超过单次 limit 时，必须返回最旧未读的一段，游标推进后不漏读。
+        let w = world(true);
+        let all = query_events(
+            &w,
+            &EventFilter {
+                limit: 100_000,
+                ..Default::default()
+            },
+        );
+        assert!(all.events.len() > 10, "需要足够事件验证增量分段");
+        let page_size = 5;
+        let mut cursor = 0u64;
+        let mut collected = Vec::new();
+        loop {
+            let page = query_events(
+                &w,
+                &EventFilter {
+                    since_event_id: cursor,
+                    limit: page_size,
+                    ..Default::default()
+                },
+            );
+            if page.events.is_empty() {
+                break;
+            }
+            cursor = page.events.last().unwrap().event_id;
+            collected.extend(page.events.iter().map(|e| e.event_id));
+            if page.events.len() < page_size {
+                break;
+            }
+        }
+        let expected: Vec<u64> = all.events.iter().map(|e| e.event_id).collect();
+        assert_eq!(collected, expected, "分页读取必须完整且有序，不能跳过任何事件");
     }
 
     #[test]

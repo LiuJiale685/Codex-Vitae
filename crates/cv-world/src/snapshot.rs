@@ -240,10 +240,31 @@ pub fn snapshot_from_bytes(bytes: &[u8]) -> Result<(World, SnapshotMeta), String
 }
 
 /// 写入文件。
+///
+/// 原子写入：先写临时文件并 `sync_all`，再 rename 覆盖目标。
+/// 直接 `fs::write` 会先截断目标文件，写入中途失败会同时破坏最后一个有效快照。
 pub fn save_snapshot<P: AsRef<Path>>(world: &World, path: P) -> Result<SnapshotMeta, String> {
     let bytes = snapshot_to_bytes(world);
-    std::fs::write(path.as_ref(), &bytes)
-        .map_err(|e| format!("写入快照失败 {}: {e}", path.as_ref().display()))?;
+    let path = path.as_ref();
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("snapshot");
+    let tmp = path.with_file_name(format!("{file_name}.tmp"));
+    {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp)
+            .map_err(|e| format!("创建快照临时文件失败 {}: {e}", tmp.display()))?;
+        if let Err(e) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("写入快照失败 {}: {e}", tmp.display()));
+        }
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("替换快照失败 {}: {e}", path.display()));
+    }
     let mut r = BinaryReader::new(&bytes);
     let _ = r.raw_bytes(SNAPSHOT_MAGIC.len()).map_err(stringify_err)?;
     let format_version = r.u32().map_err(stringify_err)?;

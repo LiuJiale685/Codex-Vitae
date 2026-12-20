@@ -133,7 +133,7 @@ fn dequantize(v: u16, min: f32, max: f32) -> f32 {
     min + (v as f32 / 65535.0) * (max - min)
 }
 
-/// 由连续值数组构建量化网格。
+/// 由连续值数组构建量化网格（量化域取实际 min/max）。
 pub fn grid_from_values(
     id: LayerId,
     source: &str,
@@ -156,6 +156,28 @@ pub fn grid_from_values(
     if !max.is_finite() || max <= min {
         max = min + 1.0;
     }
+    grid_from_values_in_domain(id, source, unit, width, height, values, min, max)
+}
+
+/// 由连续值数组构建量化网格（固定量化域）。
+///
+/// 分类数据（地形码）必须用固定域量化：按实际 min/max 归一化后再改写区间，
+/// 会让反量化结果与原始分类码错位（例如 code 4 被画成盆地 5）。
+pub fn grid_from_values_in_domain(
+    id: LayerId,
+    source: &str,
+    unit: &str,
+    width: u32,
+    height: u32,
+    values: &[f64],
+    domain_min: f64,
+    domain_max: f64,
+) -> LayerGrid {
+    let (min, max) = if domain_max > domain_min {
+        (domain_min, domain_max)
+    } else {
+        (domain_min, domain_min + 1.0)
+    };
     let quantized: Vec<u16> = values.iter().map(|v| quantize(*v, min, max)).collect();
     let mut hasher = cv_core::hash::StableHasher::new().domain("cv.bridge.layer");
     hasher.write_u32(width);
@@ -192,18 +214,17 @@ pub fn build_layer(world: &World, id: LayerId, density_bins: u32) -> LayerGrid {
                     values.push(t as f64);
                 }
             }
-            let mut grid = grid_from_values(
+            // 地形是分类数据：固定 0..8 量化域，保证反量化后精确回到原始 code。
+            grid_from_values_in_domain(
                 id,
                 "geo.terrain（分类格，code 0..7）",
                 "terrain_code",
                 w,
                 h,
                 &values,
-            );
-            // 地形是分类数据：固定 0..8 区间，避免单图归一化把分类压扁。
-            grid.min = 0.0;
-            grid.max = 8.0;
-            grid
+                0.0,
+                8.0,
+            )
         }
         LayerId::Temperature => {
             let values: Vec<f64> = (0..cells).map(|c| env.temperature_at(c)).collect();
@@ -282,11 +303,14 @@ fn density_grid(world: &World, mode: TrophicMode, bins: u32) -> LayerGrid {
 pub enum LayerPayload {
     Full(LayerGrid),
     /// `(cell_index, quantized_value)`，仅当变化格比例低于阈值时使用。
+    /// 必须携带网格宽高：密度图是 `bins × bins`，不能按地图边长解释索引。
     Delta {
         id: LayerId,
         data_version: u64,
         min: f32,
         max: f32,
+        width: u32,
+        height: u32,
         changes: Vec<(u32, u16)>,
     },
 }
@@ -323,6 +347,8 @@ pub fn layer_payload(
         data_version: grid.data_version,
         min: grid.min,
         max: grid.max,
+        width: grid.width,
+        height: grid.height,
         changes,
     }
 }
@@ -361,6 +387,8 @@ pub fn encode_layer(payload: &LayerPayload) -> Vec<u8> {
             data_version,
             min,
             max,
+            width,
+            height,
             changes,
         } => {
             out.extend_from_slice(&1u32.to_le_bytes());
@@ -370,8 +398,8 @@ pub fn encode_layer(payload: &LayerPayload) -> Vec<u8> {
             out.extend_from_slice(&data_version.to_le_bytes());
             out.extend_from_slice(&min.to_le_bytes());
             out.extend_from_slice(&max.to_le_bytes());
-            out.extend_from_slice(&0u32.to_le_bytes()); // width 未知（沿用旧网格）
-            out.extend_from_slice(&0u32.to_le_bytes()); // height 未知
+            out.extend_from_slice(&width.to_le_bytes());
+            out.extend_from_slice(&height.to_le_bytes());
             out.extend_from_slice(&(changes.len() as u32).to_le_bytes());
             for (cell, v) in changes {
                 out.extend_from_slice(&cell.to_le_bytes());
@@ -525,6 +553,22 @@ mod tests {
     }
 
     #[test]
+    fn terrain_codes_roundtrip_without_category_shift() {
+        let w = world();
+        let grid = build_layer(&w, LayerId::Terrain, 8);
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                let expected = w.terrain_at_cell(x, y).map(|t| t.code()).unwrap_or(0) as f32;
+                let actual = grid.cell(x, y).unwrap().round();
+                assert_eq!(
+                    actual, expected,
+                    "格 ({x},{y}) 反量化后必须回到原始地形码，实际 {actual}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn density_layer_uses_bins() {
         let w = world();
         let grid = build_layer(&w, LayerId::ProducerDensity, 8);
@@ -563,6 +607,24 @@ mod tests {
         }
         let decoded = decode_layer(&encode_layer(&delta)).unwrap();
         assert_eq!(decoded.changes, vec![(0u32, next.values[0])]);
+        assert_eq!((decoded.width, decoded.height), (128, 128));
+    }
+
+    #[test]
+    fn density_delta_keeps_bin_grid_dimensions() {
+        // 密度图是 bins×bins；增量帧必须携带真实宽高，否则前端会按 128 宽解释索引。
+        let payload = LayerPayload::Delta {
+            id: LayerId::ProducerDensity,
+            data_version: 7,
+            min: 0.0,
+            max: 4.0,
+            width: 8,
+            height: 8,
+            changes: vec![(3, 42), (60, 65535)],
+        };
+        let decoded = decode_layer(&encode_layer(&payload)).unwrap();
+        assert_eq!((decoded.width, decoded.height), (8, 8));
+        assert_eq!(decoded.changes, vec![(3, 42), (60, 65535)]);
     }
 
     #[test]
