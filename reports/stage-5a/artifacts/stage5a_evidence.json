@@ -62,7 +62,7 @@
     "window_start": 960,
     "window_end": 1200,
     "samples": 1402,
-    "individuals_sampled": 1402,
+    "individuals_sampled": 184,
     "live_count": 228,
     "coverage_state": "complete",
     "candidates_evaluated": 12,
@@ -113,24 +113,24 @@
   "snapshot_resume": {
     "format_version": 6,
     "migrated_from": null,
-    "hash_at_snapshot": "a65995f2a1cd8704",
+    "hash_at_snapshot": "f3bc6e7d9672255b",
     "hash_equal_after_resume": true,
     "social_state_equal_after_resume": true
   },
   "performance_debug": {
     "social_off": {
-      "p50_ms": 8.652,
-      "p95_ms": 12.902099999999999,
-      "total_ms": 3608.6616999999997,
+      "p50_ms": 9.807599999999999,
+      "p95_ms": 16.9599,
+      "total_ms": 4266.9373000000005,
       "ticks": 400,
       "social_window_candidates": 0,
       "social_window_samples": 0,
       "note": "debug 构建；候选数受交错采样约束，不是全量扫描"
     },
     "social_on": {
-      "p50_ms": 16.3246,
-      "p95_ms": 35.1377,
-      "total_ms": 7858.8511,
+      "p50_ms": 22.2728,
+      "p95_ms": 41.985099999999996,
+      "total_ms": 10018.3267,
       "ticks": 400,
       "social_window_candidates": 460,
       "social_window_samples": 1881,

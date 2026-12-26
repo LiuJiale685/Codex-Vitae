@@ -59,25 +59,29 @@ ADR：[ADR-0020 容器与线程边界](../../docs/adr/ADR-0020-ui-container-thre
 ### 3.1 构建（本机 `x86_64-pc-windows-gnu`）
 
 本机 rustup 自带 sysroot 缺 `as/dlltool`，Tauri 构建需要真实 MinGW binutils。
-一次性准备（已落在 `D:\cargo-target\CodexVitae\mingw-binutils\mingw64\bin`，不入库）：
+现用完整 WinLibs MinGW-w64 工具链（`x86_64-posix-seh` + **msvcrt**，与 rust 的
+`x86_64-pc-windows-gnu` 目标匹配）落在 `D:\rustlang\mingw64`，不入库；
+其 `bin` 目录已加入**用户 PATH**，新开终端可直接构建：
 
 ```powershell
-$env:CARGO_HOME="D:\rustlang\cargo"; $env:RUSTUP_HOME="D:\rustlang\rustup"
-$env:PATH="D:\cargo-target\CodexVitae\mingw-binutils\mingw64\bin;D:\rustlang\cargo\bin;$env:PATH"
-$env:RUSTFLAGS="-C link-arg=-lshell32"     # dirs-sys 的 SHGetKnownFolderPath
-
 cargo test --workspace --target-dir D:/cargo-target/CodexVitae
 cargo build --release -p cv-app --target-dir D:/cargo-target/CodexVitae
 ```
 
-前端（只需构建一次，产物 `dist/` 由 Tauri 打包）：
+前端（只需构建一次，产物 `dist/` 由 Tauri 打包；缺 `dist/` 会让
+`tauri::generate_context!()` 直接 panic）：
 
 ```powershell
 cd app; npm install; npm run build
 ```
 
-> `gcc.exe` 由 `reports/stage-2/tools/gcc_preprocess_shim.rs` 编译后放入上述 bin 目录：
-> 仅用于 `windres` 预处理 `.rc`（`.rc` 无 `#include`，直通即等价），链接仍走 rust sysroot 的 gcc 驱动。
+> 为什么必须用完整 MinGW 而不是只补 `as.exe`：Tauri 构建链有三段外部工具需求，
+> 缺一即失败。
+> 1. `parking_lot_core` 等 `cc` 构建脚本 → 需要 `as.exe`（sysroot 的 `self-contained`
+>    只有 `x86_64-w64-mingw32-gcc.exe`，它能链接但没有汇编器）。
+> 2. `tauri-winres` 调 `windres` → `windres` 自身 spawn **裸名** `gcc` 做 `.rc` 预处理。
+> 3. 最终链接需要 `libsynchronization.a` 等 Windows 导入库；MinGW 5.3.0（旧 conda 包）
+>    没有它，会报 `cannot find -lsynchronization`。WinLibs 16.2.0 已含。
 
 ### 3.2 运行
 

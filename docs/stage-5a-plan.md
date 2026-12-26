@@ -633,6 +633,10 @@ social: Option<SocialReport> {
 - 关系历史增长：5A 不设上限（规格要求历史不删除），在 open issues 标「100,000 Tick 内存趋势未验证」，
   并提供 `social.stats` 计数便于外部监控。
 
+> 实施结果：前两项**未达标**（release 增量 p95 约 +61%~+69%，debug p95 百毫秒量级）。
+> 已作为已知偏差记入 `reports/stage-5a/README.md` 性能段与 `stage-5a-open-issues.md` §D，
+> 待基准机压测后决定「优化实现」或「调整本节目标」，不以其他指标替换结论。
+
 ### 10.3 风险
 
 | 风险 | 影响 | 缓解 |

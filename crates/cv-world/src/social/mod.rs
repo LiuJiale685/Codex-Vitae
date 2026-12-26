@@ -313,8 +313,11 @@ pub struct SocialWindow {
     pub end_tick: u64,
     /// 采样到的个体评估次数。
     pub samples: u64,
-    /// 参与采样的活体个体数。
+    /// 参与采样的活体个体数（去重）。
     pub individuals_sampled: u64,
+    /// 去重采样集合（派生自评估，随快照持久化以保持窗口内去重）。
+    #[serde(default)]
+    pub sampled_ids: BTreeSet<u64>,
     /// 本窗口活体总数（覆盖率分母）。
     pub live_count: u64,
     pub candidates_evaluated: u64,
@@ -354,6 +357,7 @@ impl SocialWindow {
             end_tick: start_tick.saturating_add(params.social_window_ticks),
             samples: 0,
             individuals_sampled: 0,
+            sampled_ids: BTreeSet::new(),
             live_count: 0,
             candidates_evaluated: 0,
             bonds_formed: 0,
@@ -386,6 +390,7 @@ impl SocialWindow {
     /// 窗口结束：固化覆盖度与活跃关系统计。
     pub fn finish(&mut self, params: &SocialParams, state: &SocialState, live_count: u64) {
         self.live_count = live_count;
+        self.individuals_sampled = self.sampled_ids.len() as u64;
         self.active_bonds = state.active_bond_count();
         self.active_cares = state.active_care_count();
         self.active_units = state.active_unit_count();
@@ -404,6 +409,10 @@ impl SocialWindow {
         h.write_u64(self.end_tick);
         h.write_u64(self.samples);
         h.write_u64(self.individuals_sampled);
+        // 去重集合决定窗口末覆盖率，必须参与哈希（`full_state_hash` 不在逐 Tick 路径）。
+        for id in &self.sampled_ids {
+            h.write_u64(*id);
+        }
         h.write_u64(self.live_count);
         h.write_u64(self.candidates_evaluated);
         for v in [
@@ -747,11 +756,29 @@ mod tests {
         window.finish(&params, &state, 100);
         assert_eq!(window.coverage, CoverageState::InsufficientEvidence);
         window.samples = params.social_window_min_sample_size;
-        window.individuals_sampled = 40;
+        window.sampled_ids = (0..40).collect();
         window.finish(&params, &state, 100);
         assert_eq!(window.coverage, CoverageState::Partial);
-        window.individuals_sampled = 100;
+        window.sampled_ids = (0..100).collect();
         window.finish(&params, &state, 100);
+        assert_eq!(window.coverage, CoverageState::Complete);
+    }
+
+    #[test]
+    fn window_individuals_sampled_is_deduplicated() {
+        let params = SocialParams::default();
+        let state = SocialState::new(&params);
+        let mut window = SocialWindow::new(0, &params);
+        // 同一批个体被多次评估：samples 累加，individuals_sampled 去重。
+        for _ in 0..5 {
+            window.samples += 10;
+            for id in 0..10u64 {
+                window.sampled_ids.insert(id);
+            }
+        }
+        window.finish(&params, &state, 10);
+        assert_eq!(window.samples, 50);
+        assert_eq!(window.individuals_sampled, 10);
         assert_eq!(window.coverage, CoverageState::Complete);
     }
 }

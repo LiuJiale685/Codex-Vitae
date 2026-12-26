@@ -1,6 +1,9 @@
 # Stage 5A 实测与验收报告（P2 社会生态基础）
 
-> 运行环境：Windows / Rust `stable-x86_64-pc-windows-gnu`（`D:\rustlang`）。
+> 运行环境：Windows / Rust `stable-x86_64-pc-windows-gnu`（`D:\rustlang`），
+> 外部工具链为 WinLibs MinGW-w64 16.2.0（`x86_64-posix-seh` + msvcrt，`D:\rustlang\mingw64`）；
+> 构建前需把 `D:\rustlang\cargo\bin;D:\rustlang\mingw64\bin` 加入 PATH，详见
+> `reports/stage-2/README.md` §3.1。
 > 口径：所有社会参数均为**原型默认、待校准**；除标注「release」外，
 > 性能数字来自 debug 构建，不能当作发布性能结论。
 > 依据：`docs/stage-5a-plan.md`、`docs/adr/ADR-0033`、`docs/adr/ADR-0034`。
@@ -41,7 +44,8 @@
 
 ## 3. 测试结果
 
-- `cargo test --workspace`：全部通过（Stage 1–4 既有测试保持通过）。
+- `cargo test --workspace`：全部通过（含 `cv-app`；34 个测试目标，315 passed / 0 failed / 7 ignored）。
+  前置条件是 `D:\rustlang\mingw64\bin` 在 PATH 中，且 `app/dist` 已由 `npm run build` 生成。
 - Stage 5A 新增：
   - `cv-world/tests/stage5a_social.rs`（6 项）：语义分离、配偶策略空间、
     单次靠近 vs 稳定共居、照料成本与账本闭合、死亡终止无悬空引用、社会状态参与哈希。
@@ -52,7 +56,9 @@
   - `cv-runtime/tests/stage5a_social.rs`（3 项）：配置/查询往返、只读与耗时、
     缺少 `social` 段被拒绝。
   - `cv-config` 单测（6 项）：基线默认一致、Stage 4 段不变、版本声明、
-    未知键/阈值单调/缺失性状区间被拒绝。
+    未知键/阈值单调/缺失性状区间被拒绝（含 CRLF/LF 双兼容，替换不生效时立即失败）。
+- 覆盖率语义单测：`cv-world` 新增 `window_individuals_sampled_is_deduplicated`，
+  断言同一批个体多次评估时 `samples` 累加而 `individuals_sampled` 去重。
 
 ## 4. 证据文件
 
@@ -60,8 +66,9 @@
   语义分离、关系/群体统计、照料成本与账本、窗口口径、策略矩阵、
   确定性、快照续跑、性能对照。
 - `artifacts/stage5a_headless_report.json`：Headless 端到端报告
-  （`--config config/stage5a_baseline.json`，300 Tick），含 `social` 段；
-  该跑测刻意用 100 个体/300 Tick，POP/PERF 门禁 FAIL 属参数选择，不是回归失败。
+  （`--config config/stage5a_baseline.json --ticks 300 --seed 12345`），含 `social` 段；
+  该跑测用基线默认 500 初始个体 / 300 Tick，存活 472；运行时长仅 300 Tick，
+  POP/PERF 门禁的达标结论不适用（属参数选择，不是回归失败）。
 
 本轮关键数值（debug）：
 
@@ -76,10 +83,10 @@
 | 照料 | 1,255 条（全部亲代照料），累计转移能 8.208、耗散 2.067 |
 | 照料时间成本 | time_ticks=496,800、food_opportunity_lost=496,800；`risk_supported=false` |
 | 账本 | 违规 0；C/N/P/E/水残差 1.19e-7 / 0 / 3.6e-12 / 8.2e-9 / 0，`passes=true` |
-| 窗口 | 960..1200，样本 1,402，活体 228，覆盖率 `complete` |
+| 窗口 | 960..1200，样本 1,402，去重个体 184，活体 228，覆盖率 `complete` |
 | 策略矩阵 | exclusive:125（长期, max 1）；seasonal:206（max 2）；network:290（短期, max 3） |
 | 确定性 | 哈希/社会状态/事件序列全部相等 |
-| 快照续跑 | v6；快照哈希 `a65995f2a1cd8704`，续跑后哈希与社会状态一致 |
+| 快照续跑 | v6；快照哈希 `f3bc6e7d9672255b`，续跑后哈希与社会状态一致 |
 
 > 策略矩阵只描述结构差异，**不排序优劣**（`worth_ranking=false`）。
 
@@ -92,16 +99,25 @@ cargo test -p cv-world --test stage5a_perf -- --ignored --nocapture
 cargo test --release -p cv-world --test stage5a_perf -- --ignored --nocapture
 ```
 
-5,000 个体 / 128×128（debug 与 release 各 300 Tick 采样，60 Tick 预热）：
+5,000 个体 / 128×128（debug 与 release 各 300 Tick 采样，60 Tick 预热）。
+本机两次测量波动显著（同一关闭态 p95 从 7.09 ms 升到 20.21 ms），故保留两轮：
 
 | 构建 | 社会关闭 p50/p95 | 社会开启 p50/p95 | 增量 p95 |
 |---|---|---|---|
-| release | 6.55 / 7.09 ms | 9.92 / 11.41 ms | +4.32 ms |
-| debug | 8.65 / 12.90 ms | 16.32 / 35.14 ms | 噪声较大，仅作参考 |
+| release（本轮） | 11.06 / 20.21 ms | 24.93 / 34.09 ms | +13.88 ms（约 +69%） |
+| release（上一轮） | 6.55 / 7.09 ms | 9.92 / 11.41 ms | +4.32 ms（约 +61%） |
+| debug（本轮） | 101.34 / 125.42 ms | 161.87 / 223.95 ms | 噪声较大，仅作参考 |
 
-- release 下社会开启仍满足 PERF-001 的 p95 ≤ 16.7 ms；100x/6,000 Tick/s 目标未验证。
-- **不是每 Tick 全量历史扫描**：窗口内 `candidates_evaluated (5,400) ≤ samples (10,328)`，
-  且候选数由 `id % interval` 交错采样决定；活跃纽带/照料使用派生索引，
+- **性能预算对照**（`docs/stage-5a-plan.md` §10.2，原型目标）：
+  - `p95 ≤ 0.5 ms`（5,000 个体，debug）：**未达成**（debug 实测 125–224 ms 量级）。
+  - 相对 Stage 4 增幅 ≤ 10%：**未达成**（两轮 release 增量分别约 +61% / +69%）。
+  - 每 Tick 评估候选数有界（计数器断言）：**达成**（见下条）。
+  - 上述两项未达标为已知偏差，需在基准机压测后决定「优化实现」或「调整 §10.2 目标」，
+    不以其他指标替换结论。
+- release 下社会开启 p95 两轮分别为 11.41 / 34.09 ms：**本轮已超出 PERF-001 的 16.7 ms**，
+  100x/6,000 Tick/s 目标未验证；本机负载噪声大，门禁结论需在基准机复测。
+- **不是每 Tick 全量历史扫描**：窗口内 `candidates_evaluated (5,400) ≤ samples (10,328)`
+  来自 `id % interval` 交错采样；活跃纽带/照料使用派生索引，
   结算只遍历活跃项，不扫描已解除关系。
 - 性能测试中的 debug 归因测量受机器噪声影响，未作为结论使用。
 

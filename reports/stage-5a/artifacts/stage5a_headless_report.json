@@ -213,9 +213,9 @@
   ],
   "spatial_index": {
     "bucket_size_sbl": 10.0,
-    "entries": 94,
-    "buckets": 16,
-    "max_bucket_occupancy": 14,
+    "entries": 472,
+    "buckets": 81,
+    "max_bucket_occupancy": 16,
     "note": "Stage 1 起索引登记全部活体个体与观察探针"
   },
   "rng": {
@@ -227,7 +227,7 @@
       },
       {
         "id": "environment",
-        "draws": 8086,
+        "draws": 9774,
         "enabled_in_stage0": true
       },
       {
@@ -256,91 +256,91 @@
         "enabled_in_stage0": false
       }
     ],
-    "total_draws": 8090,
+    "total_draws": 9778,
     "note": "各子流状态独立且随快照持久化；生成期噪声不使用运行态子流"
   },
   "id_allocator": {
     "world_namespace": 24657,
     "branch_namespace": 0,
-    "next_sequence": 100,
-    "allocated_in_branch": 100,
+    "next_sequence": 500,
+    "allocated_in_branch": 500,
     "note": "ID = world_namespace(16b) + branch_namespace(16b) + sequence(32b)，永不回收"
   },
   "snapshot": null,
   "timing": {
-    "generation_ms": 65.0171,
-    "simulation_ms": 3395.3813,
+    "generation_ms": 135.9706,
+    "simulation_ms": 10715.6728,
     "ticks_advanced": 300,
-    "ticks_per_second": 88.35531962198178,
-    "microseconds_per_tick": 11317.937666666667,
+    "ticks_per_second": 27.99637555189255,
+    "microseconds_per_tick": 35718.90933333334,
     "timing_source": "std::time::Instant（墙钟，含调度开销）"
   },
   "determinism": {
-    "initial_state_hash": 8374390770228767507,
-    "final_state_hash": 12818590020606504994,
-    "rollup_chain": 18444341542729760147,
+    "initial_state_hash": 16024639181484424315,
+    "final_state_hash": 1122251848442710868,
+    "rollup_chain": 17556956709956796393,
     "geography_hash": 175535835106292348,
     "comparison": null
   },
   "ecology": {
     "population": {
-      "alive": 94,
-      "producers": 55,
-      "consumers": 30,
-      "decomposers": 9,
+      "alive": 472,
+      "producers": 275,
+      "consumers": 150,
+      "decomposers": 47,
       "organism_elements": [
-        349.56561023971085,
-        52.43484153595662,
-        6.991312204794221
+        1760.6391998019662,
+        264.095879970293,
+        35.21278399603935
       ],
-      "organism_energy_reserve": 279.2574076577872,
-      "organism_structural_energy": 17478.280511985533,
+      "organism_energy_reserve": 1074.1518142164628,
+      "organism_structural_energy": 88031.95999009786,
       "sexual_births": 0,
       "asexual_births": 0
     },
     "environment_pools": {
-      "atmosphere_co2_c": 1000110.8551409189,
-      "available_n": 147456.62827113812,
-      "available_p": 29490.217102818417,
-      "detritus_c": 110445.19857701234,
-      "detritus_n": 16566.779786551848,
-      "detritus_p": 2208.9039715401254,
-      "detritus_energy": 3865581.9501954317,
+      "atmosphere_co2_c": 1000571.7764551754,
+      "available_n": 147525.76646826894,
+      "available_p": 29499.435529102524,
+      "detritus_c": 109875.68098593605,
+      "detritus_n": 16481.3521478904,
+      "detritus_p": 2197.513619718594,
+      "detritus_energy": 3845648.8345077606,
       "static_field_hash": "1de447bd8e56823e",
-      "pools_hash": "eccd68be5c48a396"
+      "pools_hash": "73bd5900b877784f"
     },
     "ledger": {
       "energy": {
-        "initial": 16302.355153811866,
-        "current": 3883339.488115075,
-        "dissipation": 3762.5326166480795,
-        "external_input": 3870799.6655779136,
-        "residual": -2.7939677238464355e-9,
-        "relative_residual": 7.187791081749087e-16
+        "initial": 81511.77576905968,
+        "current": 3934754.946312075,
+        "dissipation": 18749.108230804384,
+        "external_input": 3871992.278773839,
+        "residual": -1.909211277961731e-8,
+        "relative_residual": 4.829162311767181e-15
       },
       "carbon": {
-        "initial": 1000325.6193281728,
-        "current": 1110905.619328171,
+        "initial": 1001628.0966408639,
+        "current": 1112208.0966409133,
         "dissipation": 0.0,
         "external_input": 110580.00000000054,
-        "residual": -2.3283064365386963e-9,
-        "relative_residual": 2.0958634073223547e-15
+        "residual": 4.889443516731262e-8,
+        "relative_residual": 4.396158894633618e-14
       },
       "nitrogen": {
-        "initial": 147488.8428992259,
-        "current": 164075.8428992259,
+        "initial": 147684.21449612957,
+        "current": 164271.21449612963,
         "dissipation": 0.0,
         "external_input": 16587.000000000127,
-        "residual": -1.1641532182693481e-10,
-        "relative_residual": 7.095214004077133e-16
+        "residual": -5.820766091346741e-11,
+        "relative_residual": 3.5433877500697977e-16
       },
       "phosphorus": {
-        "initial": 29494.512386563456,
-        "current": 31706.112386563338,
+        "initial": 29520.56193281728,
+        "current": 31732.161932817155,
         "dissipation": 0.0,
         "external_input": 2211.600000000004,
-        "residual": -1.2005330063402653e-10,
-        "relative_residual": 3.786440266480074e-15
+        "residual": -1.2732925824820995e-10,
+        "relative_residual": 4.012624747024454e-15
       },
       "negative_pool_events": 0,
       "violation_ticks": [],
@@ -348,59 +348,59 @@
       "passed": true
     },
     "archive": {
-      "births": 100,
-      "deaths": 6,
+      "births": 500,
+      "deaths": 28,
       "parent_child_edges": 0,
       "unresolved_parents": 0,
       "max_generation_observed": 0,
       "deaths_by_cause": [
-        6,
+        28,
         0,
         0,
         0
       ],
-      "state_hash": "b4337ac41da4977a"
+      "state_hash": "e2254b0ace85aaaa"
     },
     "events": {
-      "total_recorded": 6,
-      "retained": 6,
+      "total_recorded": 28,
+      "retained": 28,
       "max_events": 4096,
       "counts": [
         {
           "kind": "death",
-          "count": 6
+          "count": 28
         }
       ],
-      "sequence_hash": "ca1f35feb07de198",
-      "state_hash": "d0071f67ca3a6642"
+      "sequence_hash": "ca8f82a4403b25ff",
+      "state_hash": "8f6550f1a9d2b4ea"
     },
     "gates": [
       {
         "id": "LEDGER-001",
         "name": "能量相对残差",
         "passed": true,
-        "observed": "7.188e-16",
+        "observed": "4.829e-15",
         "threshold": "≤ 1e-6"
       },
       {
         "id": "LEDGER-002",
         "name": "碳相对残差",
         "passed": true,
-        "observed": "2.096e-15",
+        "observed": "4.396e-14",
         "threshold": "≤ 1e-6"
       },
       {
         "id": "LEDGER-003",
         "name": "氮相对残差",
         "passed": true,
-        "observed": "7.095e-16",
+        "observed": "3.543e-16",
         "threshold": "≤ 1e-6"
       },
       {
         "id": "LEDGER-004",
         "name": "磷相对残差",
         "passed": true,
-        "observed": "3.786e-15",
+        "observed": "4.013e-15",
         "threshold": "≤ 1e-6"
       },
       {
@@ -413,22 +413,22 @@
       {
         "id": "POP-002",
         "name": "初始个体 500（可配）",
-        "passed": false,
-        "observed": "100",
+        "passed": true,
+        "observed": "500",
         "threshold": "500"
       },
       {
         "id": "POP-001",
         "name": "5,000 个体压测",
         "passed": false,
-        "observed": "峰值 100（压测负载 0）",
+        "observed": "峰值 500（压测负载 0）",
         "threshold": "≥ 5,000"
       },
       {
         "id": "PERF-001",
         "name": "吞吐与 p95 延迟",
         "passed": false,
-        "observed": "88.4 Tick/s，未逐 Tick 采样（未开启 --perf），延迟未验证",
+        "observed": "28.0 Tick/s，未逐 Tick 采样（未开启 --perf），延迟未验证",
         "threshold": "≥ 60 Tick/s 且 p95 ≤ 16.7 ms"
       },
       {
@@ -491,7 +491,7 @@
       "memberships_active": 0,
       "joins_in_window": 0,
       "leaves_in_window": 0,
-      "aggregations_in_window": 10,
+      "aggregations_in_window": 45,
       "residence_promotions_in_window": 0
     }
   },
@@ -573,8 +573,8 @@
     },
     {
       "name": "social_ecology",
-      "status": "not_implemented",
-      "note": "P2 范围，本阶段未实现"
+      "status": "implemented",
+      "note": "Stage 5A：社会性状、PairBond、ReproductionEvent、照料、共同居住与 SocialUnit；迁徙/纪元属 Stage 5B"
     },
     {
       "name": "era_evaluation",

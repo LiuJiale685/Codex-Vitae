@@ -316,7 +316,9 @@ impl<'a> SocialPhase<'a> {
             .collect();
         let mut candidates: Vec<(f64, u64, u64)> = Vec::new();
         self.state.window.samples += ids.len() as u64;
-        self.state.window.individuals_sampled += ids.len() as u64;
+        for id in &ids {
+            self.state.window.sampled_ids.insert(id.raw());
+        }
         for id in ids {
             let Some(organism) = self.snap(id) else {
                 continue;

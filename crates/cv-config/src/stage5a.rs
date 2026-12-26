@@ -275,7 +275,10 @@ mod tests {
 
     #[test]
     fn rejects_missing_trait_range() {
-        let broken = STAGE5A.replace("      \"kin_preference\": [0.2, 0.8]\n", "");
+        // 检出可能为 CRLF，先归一化到 LF 再做精确替换。
+        let source = STAGE5A.replace("\r\n", "\n");
+        let broken = source.replace("      \"kin_preference\": [0.2, 0.8]\n", "");
+        assert_ne!(broken, source, "替换必须生效（检查基线格式）");
         let err = Stage5ABaseline::from_json(&broken).unwrap_err();
         assert!(!err.is_empty());
     }

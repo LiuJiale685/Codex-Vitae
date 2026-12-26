@@ -508,10 +508,13 @@ mod tests {
 
     #[test]
     fn rejects_region_mismatch_between_weather_and_water() {
-        let broken = STAGE3.replace(
+        // 检出可能为 CRLF，先归一化到 LF 再做精确替换。
+        let source = STAGE3.replace("\r\n", "\n");
+        let broken = source.replace(
             "\"weather\": {\n    \"update_interval_ticks\": 60,\n    \"region_cells\": 8,",
             "\"weather\": {\n    \"update_interval_ticks\": 60,\n    \"region_cells\": 4,",
         );
+        assert_ne!(broken, source, "替换必须生效（检查基线格式）");
         // 只改 weather，必须被一致性校验拒绝。
         let err = Stage3Baseline::from_json(&broken).unwrap_err();
         assert!(err.contains("region_cells"), "实际错误: {err}");

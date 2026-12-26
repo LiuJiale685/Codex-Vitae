@@ -758,8 +758,8 @@ fn capability_status() -> Vec<CapabilityStatus> {
         ),
         (
             "social_ecology",
-            "not_implemented",
-            "P2 范围，本阶段未实现",
+            "implemented",
+            "Stage 5A：社会性状、PairBond、ReproductionEvent、照料、共同居住与 SocialUnit；迁徙/纪元属 Stage 5B",
         ),
         (
             "era_evaluation",

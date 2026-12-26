@@ -37,6 +37,8 @@ Stage 1–4 只有个体、亲子与观察层，没有社会状态。P2 要求�
    其余社会关系不产生任何资源或保护加成（`resource_effect=none_except_care`）。
 6. **窗口统计**：所有统计按窗口提交，带 `samples / individuals_sampled / live_count /
    coverage_state`，禁止只给单点数字；关系历史保留有效期，不删除。
+   其中 `samples` 为个体评估次数（累加），`individuals_sampled` 为窗口内被评估过的
+   **去重个体数**，覆盖率按后者与 `live_count` 比较；二者不可互替代。
 
 ## 后果
 
